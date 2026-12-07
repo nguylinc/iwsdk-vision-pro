@@ -279,7 +279,10 @@
     {
       "components": {
         "RayInteractable": {},
-        "TwoHandsGrabbable": {}
+        "TwoHandsGrabbable": {
+          "scaleMin": [2.5, 2.5, 2.5],
+          "scaleMax": [10, 10, 10]
+        }
       },
       "content": {
         "asset": "pyramid",
