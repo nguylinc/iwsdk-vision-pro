@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The headset recorder reads frames back, which would skew the timings. -->
+    <meta name="headset-recorder" content="off" />
+    <title>Bench: React Three Fiber, three.js, IWSDK ECS</title>
+    <style>
+      body { margin: 0; font: 16px/1.4 -apple-system, Helvetica, sans-serif; background: #f6f6f4; color: #1d1d1f; }
+      #scene { position: fixed; inset: 0; }
+      #ui { position: fixed; left: 12px; top: 12px; right: 12px; max-height: calc(100vh - 24px); overflow: auto;
+        background: rgba(255, 255, 255, 0.92); border-radius: 14px; padding: 14px; box-sizing: border-box; }
+      #ui a { color: #0a66d8; margin-right: 14px; }
+      #ui button { font: 600 18px -apple-system, Helvetica, sans-serif; padding: 12px 20px; border: 0; border-radius: 12px;
+        background: #0a84ff; color: #fff; }
+      #ui table { border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+      #ui td, #ui th { padding: 3px 8px; border-bottom: 1px solid #e3e3e0; text-align: right; white-space: nowrap; }
+      #ui td:first-child, #ui th:first-child { text-align: left; }
+      #status { margin: 8px 0; color: #6e6e73; }
+    </style>
+  </head>
+  <body>
+    <div id="scene"></div>
+    <div id="ui"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

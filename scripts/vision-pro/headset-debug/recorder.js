@@ -26,6 +26,9 @@
   const request = XRSystem.prototype.requestSession;
   XRSystem.prototype.requestSession = async function (mode, init) {
     const session = await request.call(this, mode, init);
+    // A page that times its frames (the bench) opts out: reading frames back costs them.
+    if (document.querySelector('meta[name="headset-recorder"][content="off"]'))
+      return session;
     // Records only while the headset debug server answers (logger.js).
     window.__headsetDebugOn?.().then((on) => on && record(session));
     return session;
