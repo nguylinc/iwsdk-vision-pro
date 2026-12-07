@@ -46,6 +46,10 @@ class TransientBinding {
   readonly pressPoint = new Vector3();
   hasPressPoint = false;
   aimReady = false;
+  /** Pinched, waiting for this frame's aim point. */
+  aiming = false;
+  /** The aim point is set: the ray starts at the hand from now on. */
+  armed = false;
   /** The held ray's direction: from the hand through the press point. */
   readonly aim = new Quaternion();
 
@@ -90,9 +94,18 @@ export class TransientPointerBridge {
   }
 
   /**
-   * Where a side's press landed (its ray's hit on the frame it pressed), or
-   * null for none. From the next frame that side's ray aims from the hand
-   * through it.
+   * Whether a side's pinch has begun and waits for its aim point: the gaze
+   * ray's hit this frame, which the caller passes to setPressPoint.
+   */
+  needsPressPoint(side: TransientSide): boolean {
+    return !!this.bindingFor(side)?.aiming;
+  }
+
+  /**
+   * Where a side's pinch is aimed (the gaze ray's hit on the frame before it
+   * presses), or null for none. From the next frame that side's ray starts at
+   * the hand and aims through it, and only then does the press go down, so
+   * what it grabs sees one continuous ray from the hand.
    */
   setPressPoint(side: TransientSide, point: Vector3 | null): void {
     const binding = this.bindingFor(side);
@@ -104,6 +117,8 @@ export class TransientPointerBridge {
       binding.pressPoint.copy(point);
     }
     binding.aimReady = false;
+    binding.aiming = false;
+    binding.armed = true;
   }
 
   /** Records a select edge; true when the event was a transient pointer's. */
@@ -182,6 +197,14 @@ export class TransientPointerBridge {
     if (!binding) {
       return null;
     }
+    // A pinch's press waits a frame: this frame its gaze ray finds what it
+    // aims at (setPressPoint), the next its ray starts at the hand and the
+    // press goes down. Pressing on the gaze ray, then moving the ray to the
+    // hand, jumped a held object by the eye-to-hand offset on every grab.
+    if (binding.transitions[0] === 'start' && !binding.armed) {
+      binding.aiming = true;
+      return { start: false, end: false, active: binding.reportedActive };
+    }
     // One edge per frame, as the hand bridge does, so a quick pinch still
     // makes a down frame followed by an up frame.
     const transition = binding.transitions.shift();
@@ -211,7 +234,7 @@ export class TransientPointerBridge {
     const ray = raySpaces[side];
     ray.matrix.copy(binding.lastRayMatrix);
     ray.matrix.decompose(ray.position, ray.quaternion, ray.scale);
-    if (binding.reportedActive && hands[side]) {
+    if (binding.armed && hands[side]) {
       // Once pressed, the ray starts at the pinching hand and keeps the
       // direction from the hand through where the press landed: a distance
       // grab pulls to the hand, a click releases on what it pressed, and a

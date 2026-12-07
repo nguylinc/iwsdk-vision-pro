@@ -98,18 +98,22 @@ describe('TransientPointerBridge', () => {
 
     bridge.update(live, frame(), refSpace, rays, grips, hands);
     expect(bridge.onSelectEvent(event(source), true)).toBe(true);
+    // The first frame only aims: the gaze ray, from the eyes, finds the target.
     expect(bridge.readSelect('right')).toEqual({
-      start: true,
+      start: false,
       end: false,
-      active: true,
+      active: false,
     });
+    expect(rays.right.position).toEqual(new Vector3(1, 1, 1));
+    expect(bridge.needsPressPoint('right')).toBe(true);
+    bridge.setPressPoint('right', null);
 
-    // Once pressed, the ray starts at the hand, aimed as the pinch aims.
+    // The press goes down only once the ray starts at the hand.
     grips.right.position.set(0.2, 1.2, -0.3);
     bridge.update(live, frame(), refSpace, rays, grips, hands);
     expect(rays.right.position).toEqual(new Vector3(0.2, 1.2, -0.3));
     expect(bridge.readSelect('right')).toEqual({
-      start: false,
+      start: true,
       end: false,
       active: true,
     });
@@ -149,6 +153,8 @@ describe('TransientPointerBridge', () => {
       hands,
     );
     bridge.onSelectEvent(event(first), true);
+    bridge.readSelect('right');
+    bridge.setPressPoint('right', null);
     expect(bridge.readSelect('right')?.start).toBe(true);
 
     // The second pinch takes the side left free, whatever its fingers say.
@@ -163,6 +169,8 @@ describe('TransientPointerBridge', () => {
       grips,
       hands,
     );
+    expect(bridge.readSelect('left')?.start).toBe(false);
+    bridge.setPressPoint('left', null);
     expect(bridge.readSelect('left')).toEqual({
       start: true,
       end: false,

@@ -822,13 +822,10 @@ export class XRInputManager {
     });
   }
 
-  /** On a transient pointer's press frame, tell it where the ray landed. */
+  /** On the frame before a pinch presses, tell it where its gaze ray lands. */
   private recordTransientPress(): void {
     for (const side of ['left', 'right'] as const) {
-      if (
-        !this.transientPointer.isBound(side) ||
-        !this.handSelectFrameState[side].start
-      ) {
+      if (!this.transientPointer.needsPressPoint(side)) {
         continue;
       }
       const multiPointer = this.multiPointers[side];
