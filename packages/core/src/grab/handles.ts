@@ -27,6 +27,48 @@ export const Handle = createComponent(
   'Internal component storing an active interaction handle instance',
 );
 
+/**
+ * The handle of a two-hand grab: it follows each hand (the pointer's origin)
+ * rather than the point its ray hit, so scaling follows how far apart the
+ * hands are, rotation the line between them, and the object their midpoint.
+ * Two far pinches started from one glance hit the same point, and scaling by
+ * the distance between two equal points threw the object out of view.
+ */
+export class TwoHandsGrabHandle<T> extends HandleStore<T> {
+  private readonly tracked = new Set<number>();
+
+  constructor(target: Object3D, getOptions?: () => HandleOptions<T>) {
+    super(target, getOptions);
+    const { onPointerDown, onPointerMove, onPointerUp } = this.handlers;
+    this.handlers.onPointerDown = (event) => {
+      onPointerDown(event);
+      this.trackHand(event.pointerId);
+    };
+    this.handlers.onPointerMove = (event) => {
+      onPointerMove(event);
+      this.trackHand(event.pointerId);
+    };
+    this.handlers.onPointerUp = (event) => {
+      onPointerUp(event);
+      this.tracked.delete(event.pointerId);
+    };
+  }
+
+  private trackHand(pointerId: number): void {
+    const entry = this.inputState.get(pointerId);
+    if (!entry) {
+      this.tracked.delete(pointerId);
+      return;
+    }
+    entry.pointerWorldPoint = entry.pointerWorldOrigin;
+    if (!this.tracked.has(pointerId)) {
+      // Its baseline was just saved from the hit point: take the hand instead.
+      entry.initialPointerWorldPoint.copy(entry.pointerWorldOrigin);
+      this.tracked.add(pointerId);
+    }
+  }
+}
+
 /** MovementMode for {@link DistanceGrabbable}. @category Grab */
 export const MovementMode = {
   /** Object smoothly moves with the ray cast end point of the grabbing controller. */

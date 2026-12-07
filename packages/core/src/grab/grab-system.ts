@@ -21,7 +21,12 @@ import { DistanceGrabbable } from './distance-grabbable.js';
 import { cancelGrabHandle, findHolderHand } from './grab-helpers.js';
 import { warnIfNoRaycastableMesh } from './grab-warnings.js';
 import { Grabbed } from './grabbed.js';
-import { DistanceGrabHandle, MovementMode, Handle } from './handles.js';
+import {
+  DistanceGrabHandle,
+  MovementMode,
+  Handle,
+  TwoHandsGrabHandle,
+} from './handles.js';
 import { OneHandGrabbable } from './one-hand-grabbable.js';
 import { TwoHandsGrabbable } from './two-hands-grabbable.js';
 
@@ -354,7 +359,7 @@ export class GrabSystem extends createSystem(
     );
     const scaleMax = entity.getVectorView(TwoHandsGrabbable, 'scaleMax');
     const scaleMin = entity.getVectorView(TwoHandsGrabbable, 'scaleMin');
-    const handle = new HandleStore(obj, () => ({
+    const handle = new TwoHandsGrabHandle(obj, () => ({
       rotate: entity.getValue(TwoHandsGrabbable, 'rotate')
         ? {
             x: [rotateMin[0], rotateMax[0]] as [number, number],
