@@ -112,6 +112,7 @@ import {
   loadUIKitMLAsset,
 } from '../ui/index.js';
 import { Visibility, VisibilitySystem } from '../visibility/index.js';
+import { needsEnterXRButton, showEnterXRButton } from './enter-xr-button.js';
 import { attachCameraToPlayer } from './player-camera.js';
 import {
   armSessionGrantCaptureForOptions,
@@ -635,6 +636,10 @@ function setupInputManagement(
  * @internal Exported for focused policy tests; not part of the package barrel.
  */
 export function manageOfferFlow(world: World, mode: 'once' | 'always') {
+  if (needsEnterXRButton()) {
+    world.addCleanup(showEnterXRButton(world));
+    return;
+  }
   let offering = false;
   const offer = async () => {
     if (offering || world.session) {

@@ -6,7 +6,7 @@
   "world": {
     "xr": {
       "mode": "vr",
-      "features": { "handTracking": { "required": true } }
+      "features": { "handTracking": true }
     },
     "render": { "camera": { "position": [0, 1.3, 0] } },
     "features": {
