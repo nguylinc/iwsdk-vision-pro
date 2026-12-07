@@ -26,6 +26,10 @@ Measured on the headset (Safari 27.2), December 2026:
 - **The emulator stays off on the headset** (`packages/vite-plugin-dev/src/injection-template.ts`): built examples
   inject IWER everywhere but in Quest Browser; a Safari that has `navigator.xr` is visionOS's, so it keeps its
   own WebXR.
+- **An Enter VR button** (`packages/core/src/init/enter-xr-button.ts`): IWSDK's offer flow uses Quest Browser's
+  `navigator.xr.offerSession`, which Safari doesn't have; where it's missing, an HTML button starts the session on
+  a tap. An example asks for hands as optional (`"handTracking": true`): the visionOS simulator grants none, and a
+  required `hand-tracking` fails its request there before any prompt.
 - **An emulated Vision Pro** (`"device": "appleVisionPro"` in an example's `iwsdk.config.json`): IWER comes from
   our fork, [nguylinc/vision-xr-emulator][emulator], as the `vision-xr-emulator` submodule (`pnpm.overrides` in
   `package.json`). It has no controllers, so IWER's DevUI is left out; drive it from the page through
