@@ -6,6 +6,7 @@
  */
 
 import { Group, Matrix4, Quaternion, Vector3 } from 'three';
+import { OneEuroScalar } from './pointer/filtered-eye-gaze.js';
 
 export type TransientSide = 'left' | 'right';
 
@@ -35,6 +36,12 @@ const UP = new Vector3(0, 1, 0);
 
 type Hands = Record<TransientSide, XRInputSource | undefined>;
 
+// OneEuro settings for the pinch position, in metres: steady when the hand
+// holds still, following at once when it moves.
+const PINCH_MIN_CUTOFF = 1.5;
+const PINCH_BETA = 4;
+const PINCH_D_CUTOFF = 1;
+
 /** One transient pointer (one pinch) and the side it drives. */
 class TransientBinding {
   side: TransientSide | null = null;
@@ -52,8 +59,40 @@ class TransientBinding {
   armed = false;
   /** The held ray's direction: from the hand through the press point. */
   readonly aim = new Quaternion();
+  /**
+   * Where the fingers pinch (the source's grip space), smoothed, and held at
+   * its last value through frames the headset has no pose for.
+   */
+  readonly pinch = new Vector3();
+  hasPinch = false;
+  private readonly filters = [
+    new OneEuroScalar(),
+    new OneEuroScalar(),
+    new OneEuroScalar(),
+  ];
+  private lastPinchTime = 0;
 
   constructor(readonly source: XRInputSource) {}
+
+  /** Takes this frame's pinch position, if the headset gave one. */
+  samplePinch(position: DOMPointReadOnly | undefined, now: number): void {
+    if (!position) {
+      return;
+    }
+    const dt = this.hasPinch ? (now - this.lastPinchTime) / 1000 : 0;
+    this.lastPinchTime = now;
+    const values = [position.x, position.y, position.z].map((v, i) =>
+      this.filters[i].filter(
+        v,
+        dt,
+        PINCH_MIN_CUTOFF,
+        PINCH_BETA,
+        PINCH_D_CUTOFF,
+      ),
+    );
+    this.pinch.set(values[0], values[1], values[2]);
+    this.hasPinch = true;
+  }
 
   /** Nothing left to deliver: no queued edge and not held. */
   get settled(): boolean {
@@ -184,6 +223,13 @@ export class TransientPointerBridge {
           binding.lastRayMatrix.fromArray(pose.transform.matrix);
           binding.hasRayPose = true;
         }
+        const gripSpace = binding.source.gripSpace;
+        binding.samplePinch(
+          gripSpace
+            ? frame.getPose(gripSpace, refSpace)?.transform.position
+            : undefined,
+          performance.now(),
+        );
       }
       if (binding.hasRayPose) {
         this.writeRay(binding, binding.side, raySpaces, gripSpaces, hands);
@@ -234,14 +280,16 @@ export class TransientPointerBridge {
     const ray = raySpaces[side];
     ray.matrix.copy(binding.lastRayMatrix);
     ray.matrix.decompose(ray.position, ray.quaternion, ray.scale);
-    if (binding.armed && hands[side]) {
-      // Once pressed, the ray starts at the pinching hand and keeps the
-      // direction from the hand through where the press landed: a distance
-      // grab pulls to the hand, a click releases on what it pressed, and a
-      // held object moves as far as the hand does. visionOS turns its pinch
-      // ray two to three times as far as the hand moves (measured on the
-      // headset), which swung a held object a metre per pinch.
-      const grip = gripSpaces[side].position;
+    if (binding.armed && (binding.hasPinch || hands[side])) {
+      // Once pressed, the ray starts at the pinching fingers and keeps the
+      // direction from them through where the press landed: a distance grab
+      // pulls to the hand, a click releases on what it pressed, and a held
+      // object moves as far as the hand does. visionOS turns its pinch ray
+      // two to three times as far as the hand moves (measured on the
+      // headset), which swung a held object a metre per pinch. The pinch's
+      // own grip space, smoothed and held through lost frames, stays steady
+      // where the tracked hand's wrist jumps as it leaves the cameras' view.
+      const grip = binding.hasPinch ? binding.pinch : gripSpaces[side].position;
       if (binding.hasPressPoint && !binding.aimReady) {
         aimMatrix.lookAt(grip, binding.pressPoint, UP);
         binding.aim.setFromRotationMatrix(aimMatrix);

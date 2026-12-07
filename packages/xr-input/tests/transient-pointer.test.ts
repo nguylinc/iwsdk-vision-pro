@@ -293,6 +293,57 @@ describe('TransientPointerBridge', () => {
     expect(rays.right.position).toEqual(new Vector3(0.42, 1.2, -0.35));
   });
 
+  it('starts the held ray at the pinch, and holds it when the headset loses the pinch', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: undefined, right: hand('right', 0.001) };
+    const gripSpace = {
+      position: [0.2, 1.0, -0.3] as [number, number, number],
+    };
+    const source = {
+      ...(transient([0, 1.6, 0]) as object),
+      gripSpace,
+    } as unknown as XRInputSource;
+    const rays = spaces();
+    const grips = spaces();
+    const live = {
+      inputSources: [hands.right, source],
+    } as unknown as XRSession;
+    let lost = false;
+    const base = frame();
+    const tracking = {
+      ...(base as object),
+      getPose: (space: { position: [number, number, number] }) => {
+        if (lost && space === gripSpace) {
+          return undefined;
+        }
+        const [x, y, z] = space.position;
+        return {
+          transform: {
+            matrix: new Matrix4().makeTranslation(x, y, z).toArray(),
+            position: { x, y, z },
+          },
+        };
+      },
+    } as unknown as XRFrame;
+
+    bridge.update(live, tracking, refSpace, rays, grips, hands);
+    bridge.onSelectEvent(event(source), true);
+    bridge.readSelect('right');
+    bridge.setPressPoint('right', new Vector3(0, 1.0, -2));
+    // The wrist's grip space is elsewhere: the ray starts at the pinch.
+    grips.right.position.set(0.3, 0.8, -0.1);
+    bridge.update(live, tracking, refSpace, rays, grips, hands);
+    expect(
+      rays.right.position.distanceTo(new Vector3(0.2, 1.0, -0.3)),
+    ).toBeLessThan(1e-6);
+
+    lost = true;
+    bridge.update(live, tracking, refSpace, rays, grips, hands);
+    expect(
+      rays.right.position.distanceTo(new Vector3(0.2, 1.0, -0.3)),
+    ).toBeLessThan(1e-6);
+  });
+
   it('falls back to the right side and moves its grip when no hand is tracked', () => {
     const bridge = new TransientPointerBridge();
     const hands = { left: undefined, right: undefined };

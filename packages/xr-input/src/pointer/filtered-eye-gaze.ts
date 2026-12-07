@@ -14,7 +14,7 @@ import { Quaternion, Vector3 } from 'three';
  *
  * Reused for each independent scalar (position xyz + quaternion xyzw).
  */
-class OneEuroScalar {
+export class OneEuroScalar {
   private hasPrev = false;
   private prevX = 0;
   private prevFilteredX = 0;
