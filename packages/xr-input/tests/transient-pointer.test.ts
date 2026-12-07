@@ -78,7 +78,8 @@ describe('TransientPointerBridge', () => {
     } as unknown as XRSession;
 
     bridge.update(session, frame(), refSpace, rays, spaces(), hands);
-    expect(bridge.side).toBe('left');
+    expect(bridge.isBound('left')).toBe(true);
+    expect(bridge.isBound('right')).toBe(false);
     expect(rays.left.position).toEqual(new Vector3(0, 1.6, 0));
     expect(rays.right.position).toEqual(new Vector3());
     expect(bridge.readSelect('right')).toBeNull();
@@ -117,7 +118,7 @@ describe('TransientPointerBridge', () => {
     bridge.onSelectEvent(event(source), false);
     rays.right.position.set(9, 9, 9);
     bridge.update(gone, frame(), refSpace, rays, grips, hands);
-    expect(bridge.side).toBe('right');
+    expect(bridge.isBound('right')).toBe(true);
     expect(rays.right.position).toEqual(new Vector3(0.2, 1.2, -0.3));
     expect(bridge.readSelect('right')).toEqual({
       start: false,
@@ -126,7 +127,97 @@ describe('TransientPointerBridge', () => {
     });
 
     bridge.update(gone, frame(), refSpace, rays, grips, hands);
-    expect(bridge.side).toBeNull();
+    expect(bridge.isBound('right')).toBe(false);
+  });
+
+  it('drives both sides with two pinches at once, for a two-hand grab', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: hand('left', 0.08), right: hand('right', 0.001) };
+    const first = transient([0.3, 1.5, 0]);
+    const second = transient([-0.3, 1.5, 0]);
+    const rays = spaces();
+    const grips = spaces();
+
+    bridge.update(
+      {
+        inputSources: [hands.left, hands.right, first],
+      } as unknown as XRSession,
+      frame(),
+      refSpace,
+      rays,
+      grips,
+      hands,
+    );
+    bridge.onSelectEvent(event(first), true);
+    expect(bridge.readSelect('right')?.start).toBe(true);
+
+    // The second pinch takes the side left free, whatever its fingers say.
+    bridge.onSelectEvent(event(second), true);
+    bridge.update(
+      {
+        inputSources: [hands.left, hands.right, first, second],
+      } as unknown as XRSession,
+      frame(),
+      refSpace,
+      rays,
+      grips,
+      hands,
+    );
+    expect(bridge.readSelect('left')).toEqual({
+      start: true,
+      end: false,
+      active: true,
+    });
+    expect(bridge.readSelect('right')).toEqual({
+      start: false,
+      end: false,
+      active: true,
+    });
+
+    // Releasing one keeps the other held.
+    bridge.onSelectEvent(event(second), false);
+    bridge.update(
+      {
+        inputSources: [hands.left, hands.right, first],
+      } as unknown as XRSession,
+      frame(),
+      refSpace,
+      rays,
+      grips,
+      hands,
+    );
+    expect(bridge.readSelect('left')?.end).toBe(true);
+    expect(bridge.readSelect('right')?.active).toBe(true);
+    bridge.update(
+      {
+        inputSources: [hands.left, hands.right, first],
+      } as unknown as XRSession,
+      frame(),
+      refSpace,
+      rays,
+      grips,
+      hands,
+    );
+    expect(bridge.isBound('left')).toBe(false);
+    expect(bridge.isBound('right')).toBe(true);
+  });
+
+  it('uses the handedness a browser gives a pinch', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: hand('left', 0.08), right: hand('right', 0.001) };
+    const source = {
+      ...(transient([0, 1.5, 0]) as object),
+      handedness: 'left',
+    } as unknown as XRInputSource;
+    bridge.update(
+      { inputSources: [source] } as unknown as XRSession,
+      frame(),
+      refSpace,
+      spaces(),
+      spaces(),
+      hands,
+    );
+    expect(bridge.isBound('left')).toBe(true);
   });
 
   it('aims from the hand through where the press landed', () => {
@@ -143,7 +234,7 @@ describe('TransientPointerBridge', () => {
     bridge.onSelectEvent(event(source), true);
     bridge.readSelect('right');
     const pressed = new Vector3(0, 1.8, -2.4);
-    bridge.setPressPoint(pressed);
+    bridge.setPressPoint('right', pressed);
 
     grips.right.position.set(0.3, 1.2, -0.35);
     bridge.update(live, frame(), refSpace, rays, grips, hands);
@@ -164,7 +255,7 @@ describe('TransientPointerBridge', () => {
     } as unknown as XRSession;
 
     bridge.update(session, frame(), refSpace, spaces(), grips, hands);
-    expect(bridge.side).toBe('right');
+    expect(bridge.isBound('right')).toBe(true);
     expect(grips.right.position).toEqual(new Vector3(0, 2, -1));
   });
 

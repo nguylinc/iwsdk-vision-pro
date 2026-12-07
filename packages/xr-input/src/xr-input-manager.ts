@@ -779,7 +779,7 @@ export class XRInputManager {
       // A side bound to a transient pointer aims with it, hand or no hand. A
       // hand that can't select keeps its touch and grab pointers but no far
       // ray of its own: its pinch aims along the gaze instead.
-      const transientBound = this.transientPointer.side === handedness;
+      const transientBound = this.transientPointer.isBound(handedness);
       const connected =
         transientBound ||
         (!!(inputSource && (gp || inputSource.hand)) &&
@@ -824,20 +824,25 @@ export class XRInputManager {
 
   /** On a transient pointer's press frame, tell it where the ray landed. */
   private recordTransientPress(): void {
-    const side = this.transientPointer.side;
-    if (!side || !this.handSelectFrameState[side].start) {
-      return;
+    for (const side of ['left', 'right'] as const) {
+      if (
+        !this.transientPointer.isBound(side) ||
+        !this.handSelectFrameState[side].start
+      ) {
+        continue;
+      }
+      const multiPointer = this.multiPointers[side];
+      const intersection =
+        multiPointer.getActiveKind() === 'ray'
+          ? multiPointer.getPointer('ray').getIntersection()
+          : undefined;
+      this.transientPointer.setPressPoint(
+        side,
+        intersection && !intersection.object.isVoidObject
+          ? intersection.point
+          : null,
+      );
     }
-    const multiPointer = this.multiPointers[side];
-    const intersection =
-      multiPointer.getActiveKind() === 'ray'
-        ? multiPointer.getPointer('ray').getIntersection()
-        : undefined;
-    this.transientPointer.setPressPoint(
-      intersection && !intersection.object.isVoidObject
-        ? intersection.point
-        : null,
-    );
   }
 
   /**

@@ -30,84 +30,105 @@ export function isNonSelectingHand(source: XRInputSource | undefined): boolean {
 }
 
 const PINCH_JOINTS = ['thumb-tip', 'index-finger-tip'] as const;
+const SIDES = ['right', 'left'] as const;
 const UP = new Vector3(0, 1, 0);
 
+type Hands = Record<TransientSide, XRInputSource | undefined>;
+
+/** One transient pointer (one pinch) and the side it drives. */
+class TransientBinding {
+  side: TransientSide | null = null;
+  readonly transitions: Array<'start' | 'end'> = [];
+  actualActive = false;
+  reportedActive = false;
+  readonly lastRayMatrix = new Matrix4();
+  hasRayPose = false;
+  readonly pressPoint = new Vector3();
+  hasPressPoint = false;
+  aimReady = false;
+  readonly aimOffset = new Quaternion();
+
+  constructor(readonly source: XRInputSource) {}
+
+  /** Nothing left to deliver: no queued edge and not held. */
+  get settled(): boolean {
+    return !this.reportedActive && this.transitions.length === 0;
+  }
+}
+
+const aimMatrix = new Matrix4();
+const aimQuaternion = new Quaternion();
+
 /**
- * Routes a `transient-pointer` input source (visionOS's gaze and pinch, which
- * exists only while pinched and has no handedness) into one hand's pointers:
- * the side whose thumb and index are closest together, else the right. While
- * bound, that side's ray space takes the transient source's target ray and its
- * select edges come from the transient source's select events, so the hand's
- * ray and grab pointers press, drag and release with the gaze-and-pinch.
+ * Routes `transient-pointer` input sources (visionOS's gaze and pinch, one per
+ * pinching hand, each existing only while pinched) into the hands' pointers.
+ * Each pinch is bound to a side: its handedness when the browser gives one,
+ * else the free hand nearest its grip or, with no grip, whose thumb and index
+ * are closest; else the free side, right first. While bound, that side's ray
+ * space takes the pinch's target ray and its select edges come from the
+ * pinch's select events, so the ray and grab pointers press, drag and release
+ * with it, and two pinches at once drive both sides (a two-hand grab).
  *
- * The binding outlives the source by the frames its queued edges need: the
+ * A binding outlives its source by the frames its queued edges need: the
  * source is removed in the same frame its selectend fires, and the release
  * keeps the last ray pose so a click lands where it pressed.
  */
 export class TransientPointerBridge {
-  source: XRInputSource | undefined;
-  side: TransientSide | null = null;
   /** A transient-pointer was seen in this session. */
   seen = false;
 
-  private readonly transitions: Array<'start' | 'end'> = [];
-  private actualActive = false;
-  private reportedActive = false;
-  private readonly lastRayMatrix = new Matrix4();
-  private hasRayPose = false;
-  private readonly pressPoint = new Vector3();
-  private hasPressPoint = false;
-  private aimReady = false;
-  private readonly aimOffset = new Quaternion();
-  private readonly aimMatrix = new Matrix4();
-  private readonly aimQuaternion = new Quaternion();
+  private bindings: TransientBinding[] = [];
 
   reset(): void {
-    this.source = undefined;
-    this.side = null;
+    this.bindings = [];
     this.seen = false;
-    this.transitions.length = 0;
-    this.actualActive = false;
-    this.reportedActive = false;
-    this.hasRayPose = false;
-    this.clearPress();
+  }
+
+  /** Whether a pinch drives this side now. */
+  isBound(side: TransientSide): boolean {
+    return !!this.bindingFor(side);
   }
 
   /**
-   * Where the press landed (the ray's hit on the frame it pressed), or null
-   * for none. From the next frame the ray aims from the hand through it.
+   * Where a side's press landed (its ray's hit on the frame it pressed), or
+   * null for none. From the next frame that side's ray aims from the hand
+   * through it.
    */
-  setPressPoint(point: Vector3 | null): void {
-    this.hasPressPoint = !!point;
-    if (point) {
-      this.pressPoint.copy(point);
+  setPressPoint(side: TransientSide, point: Vector3 | null): void {
+    const binding = this.bindingFor(side);
+    if (!binding) {
+      return;
     }
-    this.aimReady = false;
-  }
-
-  private clearPress(): void {
-    this.hasPressPoint = false;
-    this.aimReady = false;
+    binding.hasPressPoint = !!point;
+    if (point) {
+      binding.pressPoint.copy(point);
+    }
+    binding.aimReady = false;
   }
 
   /** Records a select edge; true when the event was a transient pointer's. */
   onSelectEvent(event: XRInputSourceEvent, active: boolean): boolean {
-    if (event.inputSource.targetRayMode !== 'transient-pointer') {
+    const source = event.inputSource;
+    if (source.targetRayMode !== 'transient-pointer') {
       return false;
     }
     this.seen = true;
-    if (this.actualActive === active) {
-      return true;
+    let binding = this.bindings.find((b) => b.source === source);
+    if (!binding) {
+      binding = new TransientBinding(source);
+      this.bindings.push(binding);
     }
-    this.actualActive = active;
-    this.transitions.push(active ? 'start' : 'end');
+    if (binding.actualActive !== active) {
+      binding.actualActive = active;
+      binding.transitions.push(active ? 'start' : 'end');
+    }
     return true;
   }
 
   /**
-   * Finds this frame's transient source, binds it to a side and writes its
-   * target ray into that side's ray space (and grip space when the side has
-   * no source of its own).
+   * Finds this frame's transient sources, binds new ones to free sides and
+   * writes each one's target ray into its side's ray space (and grip space
+   * when the side has no source of its own).
    */
   update(
     session: XRSession,
@@ -115,106 +136,131 @@ export class TransientPointerBridge {
     refSpace: XRReferenceSpace,
     raySpaces: Record<TransientSide, Group>,
     gripSpaces: Record<TransientSide, Group>,
-    hands: Record<TransientSide, XRInputSource | undefined>,
+    hands: Hands,
   ): void {
-    let source: XRInputSource | undefined;
-    for (const candidate of session.inputSources) {
-      if (candidate.targetRayMode === 'transient-pointer') {
-        source = candidate;
-        break;
+    const live = new Set<XRInputSource>();
+    for (const source of session.inputSources) {
+      if (source.targetRayMode !== 'transient-pointer') {
+        continue;
       }
-    }
-
-    if (source && source !== this.source) {
+      live.add(source);
       this.seen = true;
-      this.side = this.pickSide(frame, refSpace, hands);
-      this.hasRayPose = false;
-      this.clearPress();
-    }
-    this.source = source;
-
-    if (!source && !this.reportedActive && this.transitions.length === 0) {
-      this.side = null;
-      this.hasRayPose = false;
-      this.actualActive = false;
-      this.clearPress();
-      return;
-    }
-    if (!this.side) {
-      return;
-    }
-
-    if (source) {
-      const pose = frame.getPose(source.targetRaySpace, refSpace);
-      if (pose) {
-        this.lastRayMatrix.fromArray(pose.transform.matrix);
-        this.hasRayPose = true;
+      if (!this.bindings.some((b) => b.source === source)) {
+        this.bindings.push(new TransientBinding(source));
       }
     }
-    if (this.hasRayPose) {
-      const ray = raySpaces[this.side];
-      ray.matrix.copy(this.lastRayMatrix);
-      ray.matrix.decompose(ray.position, ray.quaternion, ray.scale);
-      if (this.reportedActive && hands[this.side]) {
-        // Once pressed, the ray starts at the pinching hand and aims through
-        // where the press landed, turning as the pinch turns, as IWSDK's gaze
-        // pointer does on commit: a distance grab pulls to the hand, not the
-        // eyes, and a click releases on what it pressed.
-        const grip = gripSpaces[this.side].position;
-        if (this.hasPressPoint && !this.aimReady) {
-          this.aimMatrix.lookAt(grip, this.pressPoint, UP);
-          this.aimQuaternion.setFromRotationMatrix(this.aimMatrix);
-          this.aimOffset
-            .copy(ray.quaternion)
-            .invert()
-            .multiply(this.aimQuaternion);
-          this.aimReady = true;
-        }
-        if (this.aimReady) {
-          ray.quaternion.multiply(this.aimOffset);
-        }
-        ray.position.copy(grip);
-        ray.matrix.compose(ray.position, ray.quaternion, ray.scale);
+
+    // A pinch whose source has gone and whose edges are delivered is done;
+    // one never bound (a third pinch, no side free) is dropped once gone.
+    this.bindings = this.bindings.filter(
+      (b) => live.has(b.source) || (b.side !== null && !b.settled),
+    );
+
+    for (const binding of this.bindings) {
+      if (!binding.side) {
+        binding.side = this.pickSide(binding.source, frame, refSpace, hands);
       }
-      if (!hands[this.side]) {
-        const grip = gripSpaces[this.side];
-        grip.matrix.copy(this.lastRayMatrix);
-        grip.matrix.decompose(grip.position, grip.quaternion, grip.scale);
+      if (!binding.side) {
+        continue;
+      }
+      if (live.has(binding.source)) {
+        const pose = frame.getPose(binding.source.targetRaySpace, refSpace);
+        if (pose) {
+          binding.lastRayMatrix.fromArray(pose.transform.matrix);
+          binding.hasRayPose = true;
+        }
+      }
+      if (binding.hasRayPose) {
+        this.writeRay(binding, binding.side, raySpaces, gripSpaces, hands);
       }
     }
   }
 
   /** This frame's select edges for a side, or null when the side isn't bound. */
   readSelect(side: TransientSide): TransientSelectState | null {
-    if (this.side !== side) {
+    const binding = this.bindingFor(side);
+    if (!binding) {
       return null;
     }
     // One edge per frame, as the hand bridge does, so a quick pinch still
     // makes a down frame followed by an up frame.
-    const transition = this.transitions.shift();
+    const transition = binding.transitions.shift();
     if (transition === 'start') {
-      this.reportedActive = true;
+      binding.reportedActive = true;
     } else if (transition === 'end') {
-      this.reportedActive = false;
+      binding.reportedActive = false;
     }
     return {
       start: transition === 'start',
       end: transition === 'end',
-      active: this.reportedActive,
+      active: binding.reportedActive,
     };
   }
 
+  private bindingFor(side: TransientSide): TransientBinding | undefined {
+    return this.bindings.find((b) => b.side === side);
+  }
+
+  private writeRay(
+    binding: TransientBinding,
+    side: TransientSide,
+    raySpaces: Record<TransientSide, Group>,
+    gripSpaces: Record<TransientSide, Group>,
+    hands: Hands,
+  ): void {
+    const ray = raySpaces[side];
+    ray.matrix.copy(binding.lastRayMatrix);
+    ray.matrix.decompose(ray.position, ray.quaternion, ray.scale);
+    if (binding.reportedActive && hands[side]) {
+      // Once pressed, the ray starts at the pinching hand and aims through
+      // where the press landed, turning as the pinch turns, as IWSDK's gaze
+      // pointer does on commit: a distance grab pulls to the hand, not the
+      // eyes, and a click releases on what it pressed.
+      const grip = gripSpaces[side].position;
+      if (binding.hasPressPoint && !binding.aimReady) {
+        aimMatrix.lookAt(grip, binding.pressPoint, UP);
+        aimQuaternion.setFromRotationMatrix(aimMatrix);
+        binding.aimOffset.copy(ray.quaternion).invert().multiply(aimQuaternion);
+        binding.aimReady = true;
+      }
+      if (binding.aimReady) {
+        ray.quaternion.multiply(binding.aimOffset);
+      }
+      ray.position.copy(grip);
+      ray.matrix.compose(ray.position, ray.quaternion, ray.scale);
+    }
+    if (!hands[side]) {
+      const grip = gripSpaces[side];
+      grip.matrix.copy(binding.lastRayMatrix);
+      grip.matrix.decompose(grip.position, grip.quaternion, grip.scale);
+    }
+  }
+
   private pickSide(
+    source: XRInputSource,
     frame: XRFrame,
     refSpace: XRReferenceSpace,
-    hands: Record<TransientSide, XRInputSource | undefined>,
-  ): TransientSide {
-    let best: TransientSide = 'right';
-    let bestGap = Number.POSITIVE_INFINITY;
-    for (const side of ['right', 'left'] as const) {
-      const gap = pinchGap(frame, refSpace, hands[side]);
-      if (gap < bestGap) {
-        bestGap = gap;
+    hands: Hands,
+  ): TransientSide | null {
+    const free = SIDES.filter((side) => !this.isBound(side));
+    if (free.length === 0) {
+      return null;
+    }
+    const handedness = source.handedness;
+    if (handedness === 'left' || handedness === 'right') {
+      return free.includes(handedness) ? handedness : null;
+    }
+    const gripPose = source.gripSpace
+      ? frame.getPose(source.gripSpace, refSpace)
+      : undefined;
+    let best = free[0];
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const side of free) {
+      const score = gripPose
+        ? distanceToPinch(frame, refSpace, hands[side], gripPose)
+        : pinchGap(frame, refSpace, hands[side]);
+      if (score < bestScore) {
+        bestScore = score;
         best = side;
       }
     }
@@ -222,24 +268,50 @@ export class TransientPointerBridge {
   }
 }
 
-function pinchGap(
+function pinchJoints(
   frame: XRFrame,
   refSpace: XRReferenceSpace,
   source: XRInputSource | undefined,
-): number {
+): [DOMPointReadOnly, DOMPointReadOnly] | null {
   const hand = source?.hand;
   const getJointPose = frame.getJointPose?.bind(frame);
   if (!hand || !getJointPose) {
-    return Number.POSITIVE_INFINITY;
+    return null;
   }
   const [a, b] = PINCH_JOINTS.map((name) => {
     const joint = hand.get(name);
     return joint ? getJointPose(joint, refSpace) : undefined;
   });
-  if (!a || !b) {
+  return a && b ? [a.transform.position, b.transform.position] : null;
+}
+
+function pinchGap(
+  frame: XRFrame,
+  refSpace: XRReferenceSpace,
+  source: XRInputSource | undefined,
+): number {
+  const joints = pinchJoints(frame, refSpace, source);
+  if (!joints) {
     return Number.POSITIVE_INFINITY;
   }
-  const pa = a.transform.position;
-  const pb = b.transform.position;
-  return Math.hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z);
+  const [a, b] = joints;
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function distanceToPinch(
+  frame: XRFrame,
+  refSpace: XRReferenceSpace,
+  source: XRInputSource | undefined,
+  gripPose: XRPose,
+): number {
+  const joints = pinchJoints(frame, refSpace, source);
+  if (!joints) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const [a, b] = joints;
+  const p = gripPose.transform.position;
+  const mx = (a.x + b.x) / 2;
+  const my = (a.y + b.y) / 2;
+  const mz = (a.z + b.z) / 2;
+  return Math.hypot(p.x - mx, p.y - my, p.z - mz);
 }
