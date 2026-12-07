@@ -15,6 +15,12 @@ Measured on the headset (Safari 27.2), December 2026:
   user pinches. Its ray at `selectstart` is where the eyes were looking.
 - The user agent is the same as Safari on a Mac.
 
+## Who it's for
+
+Used seated, on a Vision Pro, by someone who can't walk around: the starting camera is where they sit. Whatever an
+example asks them to touch is within a seated arm's reach (about half a metre) or works from the seat by look and
+pinch; never a step that needs walking up to something, standing, a thumbstick or teleport.
+
 ## What this fork changes
 
 - **The pinch selects where you look** (`packages/xr-input/src/transient-pointer.ts`): upstream drops select
@@ -22,7 +28,12 @@ Measured on the headset (Safari 27.2), December 2026:
   whose thumb and index tips touch, aims that side's ray with it and feeds that side its select edges, so IWSDK's
   ray, grab and UI pointers work unchanged. Once pressed, the ray starts at the hand and aims through where the
   press landed, as IWSDK's own gaze pointer does: a distance grab comes to the hand, and a click releases on what
-  it pressed. Hands that can't select get no far ray of their own.
+  it pressed. Hands that can't select get no far ray of their own. Each pinch drives its own hand (visionOS adds
+  one input per pinch, its `gripSpace` at the pinching fingers), so both hands can hold at once.
+- **Grabs work from the seat** (`packages/core/src/grab/grab-system.ts` `isTransientRay`): upstream's one- and
+  two-hand grabs refuse rays, so they need a hand at the object. Here they take a ray a visionOS pinch drives: look
+  and pinch to move a thing, pinch with both hands and spread them to scale it, as visionOS's own apps do. Quest's
+  rays are still refused.
 - **The emulator stays off on the headset** (`packages/vite-plugin-dev/src/injection-template.ts`): built examples
   inject IWER everywhere but in Quest Browser; a Safari that has `navigator.xr` is visionOS's, so it keeps its
   own WebXR.

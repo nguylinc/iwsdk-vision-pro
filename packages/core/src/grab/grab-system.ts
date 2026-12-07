@@ -312,9 +312,24 @@ export class GrabSystem extends createSystem(
       filter: ignorePokes,
     }));
     this.handleUnbinds.set(entity.index, handle.bind(obj));
-    obj.pointerEventsType = { deny: 'ray' };
+    obj.pointerEventsType = (pointerId, pointerType) =>
+      pointerType !== 'ray' || this.isTransientRay(pointerId);
     entity.addComponent(Handle, { instance: handle });
     this.handleSources.set(entity.index, OneHandGrabbable);
+  }
+
+  /**
+   * A ray driven by a visionOS pinch (a transient pointer). One- and two-hand
+   * grabs take only these rays, so on a Vision Pro a look and a pinch moves or
+   * scales what's out of reach, as visionOS's own apps do.
+   */
+  private isTransientRay(pointerId: number): boolean {
+    const xr = this.input.xr;
+    return (['left', 'right'] as const).some(
+      (side) =>
+        !!xr.transientPointer?.isBound(side) &&
+        xr.multiPointers[side].getPointer('ray').id === pointerId,
+    );
   }
 
   private initializeTwoHandsHandle(entity: Entity) {
@@ -366,7 +381,8 @@ export class GrabSystem extends createSystem(
       filter: ignorePokes,
     }));
     this.handleUnbinds.set(entity.index, handle.bind(obj));
-    obj.pointerEventsType = { deny: 'ray' };
+    obj.pointerEventsType = (pointerId, pointerType) =>
+      pointerType !== 'ray' || this.isTransientRay(pointerId);
     entity.addComponent(Handle, { instance: handle });
     this.handleSources.set(entity.index, TwoHandsGrabbable);
   }

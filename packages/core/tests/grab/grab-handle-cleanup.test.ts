@@ -54,11 +54,15 @@ function createGrabWorld(): World {
   const world = new World();
   // GrabSystem.init enables each hand's grab sub-pointer; update() looks for
   // hand input before it updates the handles.
-  const multiPointer = { toggleSubPointer: () => {} };
+  const multiPointer = (id: number) => ({
+    toggleSubPointer: () => {},
+    getPointer: () => ({ id }),
+  });
   (world as any).input = {
     xr: {
       isPrimary: () => false,
-      multiPointers: { left: multiPointer, right: multiPointer },
+      multiPointers: { left: multiPointer(1), right: multiPointer(2) },
+      transientPointer: { isBound: (side: string) => side === 'right' },
     },
   };
   world
@@ -118,7 +122,7 @@ describe('GrabSystem handle cleanup (#59)', () => {
 
     entity.addComponent(OneHandGrabbable);
     expect(entity.hasComponent(Handle)).toBe(true);
-    expect(mesh.pointerEventsType).toEqual({ deny: 'ray' });
+    expect(mesh.pointerEventsType).toEqual(expect.any(Function));
 
     entity.removeComponent(OneHandGrabbable);
     expect(entity.hasComponent(Handle)).toBe(false);
@@ -127,11 +131,32 @@ describe('GrabSystem handle cleanup (#59)', () => {
     // Adding it back makes the object grabbable again.
     entity.addComponent(OneHandGrabbable);
     expect(entity.hasComponent(Handle)).toBe(true);
-    expect(mesh.pointerEventsType).toEqual({ deny: 'ray' });
+    expect(mesh.pointerEventsType).toEqual(expect.any(Function));
   });
 
   it.each([
-    ['TwoHandsGrabbable', TwoHandsGrabbable, { deny: 'ray' }],
+    ['OneHandGrabbable', OneHandGrabbable],
+    ['TwoHandsGrabbable', TwoHandsGrabbable],
+  ] as const)(
+    'lets a %s take only the rays a visionOS pinch drives',
+    (_, component) => {
+      const world = createGrabWorld();
+      const { mesh, entity } = createGrabbableMesh(world);
+      entity.addComponent(component);
+      const allowed = mesh.pointerEventsType as (
+        id: number,
+        type: string,
+        state: unknown,
+      ) => boolean;
+      // The mocked right side is bound to a pinch: its ray (id 2) gets through.
+      expect(allowed(2, 'ray', undefined)).toBe(true);
+      expect(allowed(1, 'ray', undefined)).toBe(false);
+      expect(allowed(1, 'grab', undefined)).toBe(true);
+    },
+  );
+
+  it.each([
+    ['TwoHandsGrabbable', TwoHandsGrabbable, expect.any(Function)],
     ['DistanceGrabbable', DistanceGrabbable, { deny: 'grab' }],
   ] as const)(
     'removes the Handle when %s is removed',
