@@ -27,45 +27,152 @@ export const Handle = createComponent(
   'Internal component storing an active interaction handle instance',
 );
 
-/**
- * The handle of a two-hand grab: it follows each hand (the pointer's origin)
- * rather than the point its ray hit, so scaling follows how far apart the
- * hands are, rotation the line between them, and the object their midpoint.
- * Two far pinches started from one glance hit the same point, and scaling by
- * the distance between two equal points threw the object out of view.
- */
-export class TwoHandsGrabHandle<T> extends HandleStore<T> {
-  private readonly tracked = new Set<number>();
+/** How close to the chest a hand pulled in brings a far object to the hand. */
+const REACH_NEAR = 0.1;
+const REACH_MIN_SPAN = 0.05;
+const CHEST_BELOW_HEAD = 0.2;
 
-  constructor(target: Object3D, getOptions?: () => HandleOptions<T>) {
+/**
+ * The handle of a one- or two-hand grab, made for a seated user. Each held
+ * point follows its hand (the pointer's origin), moved by a HOMER-style reach
+ * mapping of the hands' midpoint around the chest:
+ *
+ * - its turn around the chest is the hands' turn, so a far object sweeps as
+ *   far sideways or up as the hand's move looks from the chest;
+ * - its distance beyond the hand shrinks as the hand pulls toward the chest,
+ *   reaching the hand when the hand is REACH_NEAR away.
+ *
+ * Near grabs (the object at the hand) map 1:1. Two hands keep their real
+ * spacing, so scaling and turning follow the hands: two far pinches from one
+ * glance hit the same point, and scaling by that zero spacing threw the object
+ * out of view.
+ */
+export class ReachGrabHandle<T> extends HandleStore<T> {
+  private group = '';
+  private readonly chest = new Vector3();
+  private hasChest = false;
+  private readonly startMid = new Vector3();
+  private readonly startAnchor = new Vector3();
+  private readonly points = new Map<number, Vector3>();
+  private readonly mid = new Vector3();
+  private readonly reach = new Vector3();
+  private readonly turn = new Quaternion();
+  private readonly from = new Vector3();
+  private readonly to = new Vector3();
+
+  constructor(
+    target: Object3D,
+    getOptions: () => HandleOptions<T>,
+    private readonly getHead: (out: Vector3) => boolean = () => false,
+  ) {
     super(target, getOptions);
     const { onPointerDown, onPointerMove, onPointerUp } = this.handlers;
     this.handlers.onPointerDown = (event) => {
       onPointerDown(event);
-      this.trackHand(event.pointerId);
+      // A press always restarts: a force release clears the pointers unseen.
+      this.follow(true);
     };
     this.handlers.onPointerMove = (event) => {
       onPointerMove(event);
-      this.trackHand(event.pointerId);
+      this.follow(false);
     };
     this.handlers.onPointerUp = (event) => {
       onPointerUp(event);
-      this.tracked.delete(event.pointerId);
+      this.follow(false);
     };
   }
 
-  private trackHand(pointerId: number): void {
-    const entry = this.inputState.get(pointerId);
-    if (!entry) {
-      this.tracked.delete(pointerId);
+  private follow(restart: boolean): void {
+    const group = [...this.inputState.keys()].sort().join(',');
+    if (restart || group !== this.group) {
+      this.group = group;
+      this.begin();
       return;
     }
-    entry.pointerWorldPoint = entry.pointerWorldOrigin;
-    if (!this.tracked.has(pointerId)) {
-      // Its baseline was just saved from the hit point: take the hand instead.
-      entry.initialPointerWorldPoint.copy(entry.pointerWorldOrigin);
-      this.tracked.add(pointerId);
+    if (this.inputState.size === 0) {
+      return;
     }
+    this.midOfHands(this.mid);
+    this.mapReach(this.mid, this.reach).sub(this.mid);
+    for (const [id, entry] of this.inputState) {
+      const point = this.points.get(id)!;
+      entry.pointerWorldPoint = point
+        .copy(entry.pointerWorldOrigin)
+        .add(this.reach);
+    }
+  }
+
+  // A hand joined or let go and the handle saved new baselines: start the
+  // mapping again from where the held points are now.
+  private begin(): void {
+    for (const id of [...this.points.keys()]) {
+      if (!this.inputState.has(id)) {
+        this.points.delete(id);
+      }
+    }
+    if (this.inputState.size === 0) {
+      return;
+    }
+    this.startAnchor.set(0, 0, 0);
+    for (const entry of this.inputState.values()) {
+      this.startAnchor.add(entry.pointerWorldPoint);
+    }
+    this.startAnchor.divideScalar(this.inputState.size);
+    this.midOfHands(this.startMid);
+    this.hasChest = this.getHead(this.chest);
+    if (this.hasChest) {
+      this.chest.y -= CHEST_BELOW_HEAD;
+    }
+    for (const [id, entry] of this.inputState) {
+      let point = this.points.get(id);
+      if (!point) {
+        this.points.set(id, (point = new Vector3()));
+      }
+      point
+        .copy(entry.pointerWorldOrigin)
+        .sub(this.startMid)
+        .add(this.startAnchor);
+      entry.pointerWorldPoint = point;
+      entry.initialPointerWorldPoint.copy(point);
+    }
+  }
+
+  private midOfHands(out: Vector3): Vector3 {
+    out.set(0, 0, 0);
+    for (const entry of this.inputState.values()) {
+      out.add(entry.pointerWorldOrigin);
+    }
+    return out.divideScalar(Math.max(1, this.inputState.size));
+  }
+
+  private mapReach(hand: Vector3, out: Vector3): Vector3 {
+    const handStart = this.from.copy(this.startMid).sub(this.chest);
+    const handNow = this.to.copy(hand).sub(this.chest);
+    const handStartDistance = handStart.length();
+    const handDistance = handNow.length();
+    out.copy(this.startAnchor).sub(this.chest);
+    const anchorDistance = out.length();
+    if (
+      !this.hasChest ||
+      handStartDistance < 1e-4 ||
+      handDistance < 1e-4 ||
+      anchorDistance < 1e-4
+    ) {
+      return out.copy(hand).sub(this.startMid).add(this.startAnchor);
+    }
+    const pull =
+      Math.max(0, handDistance - REACH_NEAR) /
+      Math.max(REACH_MIN_SPAN, handStartDistance - REACH_NEAR);
+    const distance = handDistance + (anchorDistance - handStartDistance) * pull;
+    this.turn.setFromUnitVectors(
+      handStart.divideScalar(handStartDistance),
+      handNow.divideScalar(handDistance),
+    );
+    return out
+      .divideScalar(anchorDistance)
+      .applyQuaternion(this.turn)
+      .multiplyScalar(distance)
+      .add(this.chest);
   }
 }
 

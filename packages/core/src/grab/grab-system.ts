@@ -25,7 +25,7 @@ import {
   DistanceGrabHandle,
   MovementMode,
   Handle,
-  TwoHandsGrabHandle,
+  ReachGrabHandle,
 } from './handles.js';
 import { OneHandGrabbable } from './one-hand-grabbable.js';
 import { TwoHandsGrabbable } from './two-hands-grabbable.js';
@@ -297,25 +297,29 @@ export class GrabSystem extends createSystem(
     const rotateMin = entity.getVectorView(OneHandGrabbable, 'rotateMin');
     const translateMax = entity.getVectorView(OneHandGrabbable, 'translateMax');
     const translateMin = entity.getVectorView(OneHandGrabbable, 'translateMin');
-    const handle = new HandleStore(obj, () => ({
-      rotate: entity.getValue(OneHandGrabbable, 'rotate')
-        ? {
-            x: [rotateMin[0], rotateMax[0]] as [number, number],
-            y: [rotateMin[1], rotateMax[1]] as [number, number],
-            z: [rotateMin[2], rotateMax[2]] as [number, number],
-          }
-        : false,
-      translate: entity.getValue(OneHandGrabbable, 'translate')
-        ? {
-            x: [translateMin[0], translateMax[0]] as [number, number],
-            y: [translateMin[1], translateMax[1]] as [number, number],
-            z: [translateMin[2], translateMax[2]] as [number, number],
-          }
-        : false,
-      projectRays: false,
-      multitouch: false,
-      filter: ignorePokes,
-    }));
+    const handle = new ReachGrabHandle(
+      obj,
+      () => ({
+        rotate: entity.getValue(OneHandGrabbable, 'rotate')
+          ? {
+              x: [rotateMin[0], rotateMax[0]] as [number, number],
+              y: [rotateMin[1], rotateMax[1]] as [number, number],
+              z: [rotateMin[2], rotateMax[2]] as [number, number],
+            }
+          : false,
+        translate: entity.getValue(OneHandGrabbable, 'translate')
+          ? {
+              x: [translateMin[0], translateMax[0]] as [number, number],
+              y: [translateMin[1], translateMax[1]] as [number, number],
+              z: [translateMin[2], translateMax[2]] as [number, number],
+            }
+          : false,
+        projectRays: false,
+        multitouch: false,
+        filter: ignorePokes,
+      }),
+      this.readHead,
+    );
     this.handleUnbinds.set(entity.index, handle.bind(obj));
     obj.pointerEventsType = (pointerId, pointerType) =>
       pointerType !== 'ray' || this.isTransientRay(pointerId);
@@ -328,6 +332,15 @@ export class GrabSystem extends createSystem(
    * grabs take only these rays, so on a Vision Pro a look and a pinch moves or
    * scales what's out of reach, as visionOS's own apps do.
    */
+  private readonly readHead = (out: Vector3): boolean => {
+    const head = this.player?.head;
+    if (!head) {
+      return false;
+    }
+    head.getWorldPosition(out);
+    return true;
+  };
+
   private isTransientRay(pointerId: number): boolean {
     const xr = this.input.xr;
     return (['left', 'right'] as const).some(
@@ -359,32 +372,36 @@ export class GrabSystem extends createSystem(
     );
     const scaleMax = entity.getVectorView(TwoHandsGrabbable, 'scaleMax');
     const scaleMin = entity.getVectorView(TwoHandsGrabbable, 'scaleMin');
-    const handle = new TwoHandsGrabHandle(obj, () => ({
-      rotate: entity.getValue(TwoHandsGrabbable, 'rotate')
-        ? {
-            x: [rotateMin[0], rotateMax[0]] as [number, number],
-            y: [rotateMin[1], rotateMax[1]] as [number, number],
-            z: [rotateMin[2], rotateMax[2]] as [number, number],
-          }
-        : false,
-      translate: entity.getValue(TwoHandsGrabbable, 'translate')
-        ? {
-            x: [translateMin[0], translateMax[0]] as [number, number],
-            y: [translateMin[1], translateMax[1]] as [number, number],
-            z: [translateMin[2], translateMax[2]] as [number, number],
-          }
-        : false,
-      scale: entity.getValue(TwoHandsGrabbable, 'scale')
-        ? {
-            x: [scaleMin[0], scaleMax[0]] as [number, number],
-            y: [scaleMin[1], scaleMax[1]] as [number, number],
-            z: [scaleMin[2], scaleMax[2]] as [number, number],
-          }
-        : false,
-      projectRays: false,
-      multitouch: true,
-      filter: ignorePokes,
-    }));
+    const handle = new ReachGrabHandle(
+      obj,
+      () => ({
+        rotate: entity.getValue(TwoHandsGrabbable, 'rotate')
+          ? {
+              x: [rotateMin[0], rotateMax[0]] as [number, number],
+              y: [rotateMin[1], rotateMax[1]] as [number, number],
+              z: [rotateMin[2], rotateMax[2]] as [number, number],
+            }
+          : false,
+        translate: entity.getValue(TwoHandsGrabbable, 'translate')
+          ? {
+              x: [translateMin[0], translateMax[0]] as [number, number],
+              y: [translateMin[1], translateMax[1]] as [number, number],
+              z: [translateMin[2], translateMax[2]] as [number, number],
+            }
+          : false,
+        scale: entity.getValue(TwoHandsGrabbable, 'scale')
+          ? {
+              x: [scaleMin[0], scaleMax[0]] as [number, number],
+              y: [scaleMin[1], scaleMax[1]] as [number, number],
+              z: [scaleMin[2], scaleMax[2]] as [number, number],
+            }
+          : false,
+        projectRays: false,
+        multitouch: true,
+        filter: ignorePokes,
+      }),
+      this.readHead,
+    );
     this.handleUnbinds.set(entity.index, handle.bind(obj));
     obj.pointerEventsType = (pointerId, pointerType) =>
       pointerType !== 'ray' || this.isTransientRay(pointerId);
