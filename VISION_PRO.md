@@ -1,0 +1,60 @@
+# IWSDK on the Apple Vision Pro
+
+A fork of [facebook/immersive-web-sdk][upstream] whose examples run in visionOS Safari, as a reference of WebXR
+design patterns. Live at [iwsdk-vision-pro.pages.dev][site].
+
+## What visionOS Safari gives a page
+
+Measured on the headset (Safari 27.2), December 2026:
+
+- `immersive-vr` only: no `immersive-ar`, so no passthrough, hit-test, anchors, planes or depth.
+- Features `viewer`, `local`, `local-floor`, `hand-tracking`; not `layers` or `bounded-floor`.
+- No controllers. The hands are `tracked-pointer` sources with only the `generic-hand` profile, and they never
+  send select; Safari doesn't draw them, so the page does.
+- Every select comes from a `transient-pointer` (`generic-button`, handedness `none`) that exists only while the
+  user pinches. Its ray at `selectstart` is where the eyes were looking.
+- The user agent is the same as Safari on a Mac.
+
+## What this fork changes
+
+- **The pinch selects where you look** (`packages/xr-input/src/transient-pointer.ts`): upstream drops select
+  events from anything but a left or right hand. `TransientPointerBridge` binds the transient pointer to the hand
+  whose thumb and index tips touch, aims that side's ray with it and feeds that side its select edges, so IWSDK's
+  ray, grab and UI pointers work unchanged. Once pressed, the ray starts at the hand and aims through where the
+  press landed, as IWSDK's own gaze pointer does: a distance grab comes to the hand, and a click releases on what
+  it pressed. Hands that can't select get no far ray of their own.
+- **The emulator stays off on the headset** (`packages/vite-plugin-dev/src/injection-template.ts`): built examples
+  inject IWER everywhere but in Quest Browser; a Safari that has `navigator.xr` is visionOS's, so it keeps its
+  own WebXR.
+- **An emulated Vision Pro** (`"device": "appleVisionPro"` in an example's `iwsdk.config.json`): IWER comes from
+  our fork, [nguylinc/vision-xr-emulator][emulator], as the `vision-xr-emulator` submodule (`pnpm.overrides` in
+  `package.json`). It has no controllers, so IWER's DevUI is left out; drive it from the page through
+  `window.IWER_DEVICE` (`grantOfferedSession()` to enter, `transientPointer.begin(origin, quaternion)` and
+  `.end()` to pinch, `hands.right.position.set(...)` to move a hand).
+- `IWSDK_DEV_HTTPS=false` serves an example's dev server over plain HTTP, for a tunnel that terminates TLS.
+- `packages/core/agent-guidance/claude/CLAUDE.md`: missing from upstream's repo, which the CLI's build needs; copied
+  from the published `@iwsdk/cli` 1.2.0.
+
+## Build
+
+```bash
+git submodule update --init
+(cd vision-xr-emulator && bunx pnpm@10.33.4 install --frozen-lockfile && bunx pnpm@10.33.4 --filter iwer run build)
+bunx pnpm@10.18.3 install
+PATH=<a folder with a pnpm shim>:$PATH bash scripts/build-tgz.sh   # it needs pnpm or corepack on PATH
+(cd examples/grab && npm install)
+```
+
+## Deploy
+
+```bash
+scripts/vision-pro/deploy.sh            # every example scripts/vision-pro/index.html links
+scripts/vision-pro/deploy.sh grab       # one
+```
+
+It builds each example into one folder with the index and runs `wrangler pages deploy` to the Pages project
+`iwsdk-vision-pro`, with the Cloudflare token from rinkagu's `infra/scripts/shared-env.sh`.
+
+[upstream]: https://github.com/facebook/immersive-web-sdk
+[site]: https://iwsdk-vision-pro.pages.dev
+[emulator]: https://github.com/nguylinc/vision-xr-emulator

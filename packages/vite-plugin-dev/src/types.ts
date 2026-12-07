@@ -96,6 +96,7 @@ export interface EmulatorOptions {
    * @default 'metaQuest3'
    */
   device?:
+    | 'appleVisionPro'
     | 'metaQuest2'
     | 'metaQuest3'
     | 'metaQuestPro'
@@ -274,6 +275,7 @@ export interface ProcessedDevOptions {
   assetManifest?: string;
   componentManifest?: string;
   device:
+    | 'appleVisionPro'
     | 'metaQuest2'
     | 'metaQuest3'
     | 'metaQuestPro'

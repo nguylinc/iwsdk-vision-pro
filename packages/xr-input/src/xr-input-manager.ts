@@ -20,6 +20,10 @@ import { StatefulGamepad } from './gamepad/stateful-gamepad.js';
 import { GazePointer, GazePointerInput } from './pointer/gaze-pointer.js';
 import { MultiPointer } from './pointer/multi-pointer.js';
 import { XROrigin } from './rig/xr-origin.js';
+import {
+  isNonSelectingHand,
+  TransientPointerBridge,
+} from './transient-pointer.js';
 import { XRInputVisualAdapter } from './visual/adapter/base-visual-adapter.js';
 import { XRControllerVisualAdapter } from './visual/adapter/controller-visual-adapter.js';
 import { XRHandVisualAdapter } from './visual/adapter/hand-visual-adapter.js';
@@ -220,11 +224,17 @@ export class XRInputManager {
   private readonly pointerDisableWarnings = new Set<
     'left' | 'right' | 'gaze'
   >();
+  /** visionOS's gaze-and-pinch, routed into the pinching hand's pointers. */
+  public readonly transientPointer = new TransientPointerBridge();
   private readonly selectStartHandler = (event: XRInputSourceEvent) => {
-    this.updateHandSelectEvent(event, true);
+    if (!this.transientPointer.onSelectEvent(event, true)) {
+      this.updateHandSelectEvent(event, true);
+    }
   };
   private readonly selectEndHandler = (event: XRInputSourceEvent) => {
-    this.updateHandSelectEvent(event, false);
+    if (!this.transientPointer.onSelectEvent(event, false)) {
+      this.updateHandSelectEvent(event, false);
+    }
   };
 
   constructor(options: XRInputOptions) {
@@ -314,6 +324,14 @@ export class XRInputManager {
 
     // Update controllers and hands (poses + visuals + gamepads)
     this.updateControllersAndHands(frame, refSpace, delta);
+    this.transientPointer.update(
+      session,
+      frame,
+      refSpace,
+      this.xrOrigin.raySpaces,
+      this.xrOrigin.gripSpaces,
+      this.primaryInputSources,
+    );
     this.updateHandSelectFrameState();
 
     // Update head tracking
@@ -333,6 +351,7 @@ export class XRInputManager {
     // Force matrix update for xrOrigin, and then update pointers
     this.xrOrigin.updateMatrixWorld(true);
     this.updatePointers(delta, time);
+    this.recordTransientPress();
 
     // Gaze runs after the hand pointers so it can read their active state for
     // suppression — direct manipulation always wins over gaze.
@@ -458,6 +477,7 @@ export class XRInputManager {
     this.resetHandSelectEvents();
     this.resetHandSelectFrameState();
     this.resetGazeHandSelectionArming();
+    this.transientPointer.reset();
     this.selectEventSession = session;
     if (session) {
       session.addEventListener('selectstart', this.selectStartHandler);
@@ -538,6 +558,10 @@ export class XRInputManager {
   }
 
   private readHandSelectState(handedness: 'left' | 'right'): HandSelectState {
+    const transient = this.transientPointer.readSelect(handedness);
+    if (transient) {
+      return transient;
+    }
     const gamepad = this.gamepads[handedness];
     if (gamepad) {
       this.resetHandSelectEvents(handedness);
@@ -752,9 +776,16 @@ export class XRInputManager {
       // select edges come from the session-level event snapshot above. A
       // source without a pose this frame has nothing to aim with: its pointers
       // stay disconnected, so no ray, grab or touch pointer raycasts the scene.
+      // A side bound to a transient pointer aims with it, hand or no hand. A
+      // hand that can't select keeps its touch and grab pointers but no far
+      // ray of its own: its pinch aims along the gaze instead.
+      const transientBound = this.transientPointer.side === handedness;
       const connected =
-        !!(inputSource && (gp || inputSource.hand)) &&
-        !this.untrackedPrimary[handedness];
+        transientBound ||
+        (!!(inputSource && (gp || inputSource.hand)) &&
+          !this.untrackedPrimary[handedness]);
+      const suppressRay =
+        suppressFarRay || (!transientBound && isNonSelectingHand(inputSource));
       const select = this.handSelectFrameState[handedness];
       const selectStart = connected ? select.start : false;
       const selectEnd = connected ? select.end : false;
@@ -778,7 +809,7 @@ export class XRInputManager {
         squeezeStart,
         squeezeEnd,
         squeezing,
-        suppressRay: suppressFarRay,
+        suppressRay,
       });
 
       const touchSurfaceVisualOffset = this.multiPointers[
@@ -789,6 +820,24 @@ export class XRInputManager {
         handAdapter.applyVisualOffsetWorld(touchSurfaceVisualOffset);
       }
     });
+  }
+
+  /** On a transient pointer's press frame, tell it where the ray landed. */
+  private recordTransientPress(): void {
+    const side = this.transientPointer.side;
+    if (!side || !this.handSelectFrameState[side].start) {
+      return;
+    }
+    const multiPointer = this.multiPointers[side];
+    const intersection =
+      multiPointer.getActiveKind() === 'ray'
+        ? multiPointer.getPointer('ray').getIntersection()
+        : undefined;
+    this.transientPointer.setPressPoint(
+      intersection && !intersection.object.isVoidObject
+        ? intersection.point
+        : null,
+    );
   }
 
   /**

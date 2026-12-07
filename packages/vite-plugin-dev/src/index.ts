@@ -912,6 +912,8 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
         environment.command === 'serve' &&
         !pluginOptions.nativeXRControl &&
         options.https !== false &&
+        // Behind a tunnel that terminates TLS itself (rinkagu's dev tunnel).
+        process.env.IWSDK_DEV_HTTPS !== 'false' &&
         userConfig.server?.https === undefined
       ) {
         const httpsOptions =

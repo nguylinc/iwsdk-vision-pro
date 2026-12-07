@@ -1,0 +1,189 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+import { Group, Matrix4, Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import {
+  isNonSelectingHand,
+  TransientPointerBridge,
+} from '../src/transient-pointer.js';
+
+const refSpace = {} as XRReferenceSpace;
+
+function hand(
+  handedness: 'left' | 'right',
+  gap: number,
+  profiles = ['generic-hand'],
+) {
+  const joints = new Map<string, { gap: number; name: string }>([
+    ['thumb-tip', { gap, name: 'thumb-tip' }],
+    ['index-finger-tip', { gap, name: 'index-finger-tip' }],
+  ]);
+  return {
+    handedness,
+    targetRayMode: 'tracked-pointer',
+    profiles,
+    hand: joints,
+  } as unknown as XRInputSource;
+}
+
+function transient(position: [number, number, number]) {
+  return {
+    handedness: 'none',
+    targetRayMode: 'transient-pointer',
+    profiles: ['generic-button'],
+    targetRaySpace: { position },
+  } as unknown as XRInputSource;
+}
+
+function frame() {
+  return {
+    getPose: (space: { position: [number, number, number] }) => ({
+      transform: {
+        matrix: new Matrix4().makeTranslation(...space.position).toArray(),
+      },
+    }),
+    getJointPose: (joint: { gap: number; name: string }) => ({
+      transform: {
+        position: {
+          x: joint.name === 'thumb-tip' ? 0 : joint.gap,
+          y: 0,
+          z: 0,
+        },
+      },
+    }),
+  } as unknown as XRFrame;
+}
+
+function spaces() {
+  return { left: new Group(), right: new Group() };
+}
+
+function event(source: XRInputSource) {
+  return { inputSource: source } as XRInputSourceEvent;
+}
+
+describe('TransientPointerBridge', () => {
+  it('binds the pinch to the hand whose fingers touch and aims with its ray', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: hand('left', 0.001), right: hand('right', 0.08) };
+    const source = transient([0, 1.6, 0]);
+    const rays = spaces();
+    const session = {
+      inputSources: [hands.left, hands.right, source],
+    } as unknown as XRSession;
+
+    bridge.update(session, frame(), refSpace, rays, spaces(), hands);
+    expect(bridge.side).toBe('left');
+    expect(rays.left.position).toEqual(new Vector3(0, 1.6, 0));
+    expect(rays.right.position).toEqual(new Vector3());
+    expect(bridge.readSelect('right')).toBeNull();
+  });
+
+  it('delivers one edge per frame and keeps the last ray until the release', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: undefined, right: hand('right', 0.001) };
+    const source = transient([1, 1, 1]);
+    const rays = spaces();
+    const grips = spaces();
+    const live = {
+      inputSources: [hands.right, source],
+    } as unknown as XRSession;
+    const gone = { inputSources: [hands.right] } as unknown as XRSession;
+
+    bridge.update(live, frame(), refSpace, rays, grips, hands);
+    expect(bridge.onSelectEvent(event(source), true)).toBe(true);
+    expect(bridge.readSelect('right')).toEqual({
+      start: true,
+      end: false,
+      active: true,
+    });
+
+    // Once pressed, the ray starts at the hand, aimed as the pinch aims.
+    grips.right.position.set(0.2, 1.2, -0.3);
+    bridge.update(live, frame(), refSpace, rays, grips, hands);
+    expect(rays.right.position).toEqual(new Vector3(0.2, 1.2, -0.3));
+    expect(bridge.readSelect('right')).toEqual({
+      start: false,
+      end: false,
+      active: true,
+    });
+
+    // A quick release: selectend and the source's removal in the same frame.
+    bridge.onSelectEvent(event(source), false);
+    rays.right.position.set(9, 9, 9);
+    bridge.update(gone, frame(), refSpace, rays, grips, hands);
+    expect(bridge.side).toBe('right');
+    expect(rays.right.position).toEqual(new Vector3(0.2, 1.2, -0.3));
+    expect(bridge.readSelect('right')).toEqual({
+      start: false,
+      end: true,
+      active: false,
+    });
+
+    bridge.update(gone, frame(), refSpace, rays, grips, hands);
+    expect(bridge.side).toBeNull();
+  });
+
+  it('aims from the hand through where the press landed', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: undefined, right: hand('right', 0.001) };
+    const source = transient([0, 1.6, 0]);
+    const rays = spaces();
+    const grips = spaces();
+    const live = {
+      inputSources: [hands.right, source],
+    } as unknown as XRSession;
+
+    bridge.update(live, frame(), refSpace, rays, grips, hands);
+    bridge.onSelectEvent(event(source), true);
+    bridge.readSelect('right');
+    const pressed = new Vector3(0, 1.8, -2.4);
+    bridge.setPressPoint(pressed);
+
+    grips.right.position.set(0.3, 1.2, -0.35);
+    bridge.update(live, frame(), refSpace, rays, grips, hands);
+    const forward = new Vector3(0, 0, -1).applyQuaternion(
+      rays.right.quaternion,
+    );
+    const toPress = pressed.clone().sub(rays.right.position).normalize();
+    expect(rays.right.position).toEqual(new Vector3(0.3, 1.2, -0.35));
+    expect(forward.angleTo(toPress)).toBeLessThan(1e-6);
+  });
+
+  it('falls back to the right side and moves its grip when no hand is tracked', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: undefined, right: undefined };
+    const grips = spaces();
+    const session = {
+      inputSources: [transient([0, 2, -1])],
+    } as unknown as XRSession;
+
+    bridge.update(session, frame(), refSpace, spaces(), grips, hands);
+    expect(bridge.side).toBe('right');
+    expect(grips.right.position).toEqual(new Vector3(0, 2, -1));
+  });
+
+  it("leaves other sources' select events to the hands", () => {
+    const bridge = new TransientPointerBridge();
+    expect(bridge.onSelectEvent(event(hand('right', 0)), true)).toBe(false);
+    expect(bridge.seen).toBe(false);
+  });
+});
+
+describe('isNonSelectingHand', () => {
+  it("is true only for visionOS's bare generic-hand", () => {
+    expect(isNonSelectingHand(hand('left', 0))).toBe(true);
+    expect(
+      isNonSelectingHand(
+        hand('left', 0, ['oculus-hand', 'generic-hand', 'generic-hand-select']),
+      ),
+    ).toBe(false);
+    expect(isNonSelectingHand(transient([0, 0, 0]))).toBe(false);
+    expect(isNonSelectingHand(undefined)).toBe(false);
+  });
+});

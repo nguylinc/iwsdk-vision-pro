@@ -8,6 +8,7 @@
 import { DevUI } from '@iwer/devui';
 import { SyntheticEnvironmentModule } from '@iwer/sem';
 import {
+  appleVisionPro,
   getNativeOverrideSupport,
   installNativeOverride,
   XRDevice,
@@ -45,6 +46,7 @@ const META_VR_GLASSES_WITH_GAZE: XRDeviceConfig = {
 
 // Device configuration mapping
 const DEVICE_CONFIGS = {
+  appleVisionPro,
   metaQuest2,
   metaQuest3,
   metaQuestPro,
@@ -61,6 +63,15 @@ class IWSDKSyntheticEnvironmentModule extends SyntheticEnvironmentModule {
       (id) => this.environmentInfo(id)?.kind !== 'legacy-scan',
     );
   }
+}
+
+function isHeadsetSafari(): boolean {
+  const ua = navigator.userAgent || '';
+  return (
+    'xr' in navigator &&
+    /Safari\//.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|Firefox|FxiOS|OculusBrowser/.test(ua)
+  );
 }
 
 // Activation check function
@@ -98,6 +109,12 @@ function shouldActivate(
         // ignore invalid pattern; fail open to activation checks
       }
     }
+  }
+
+  // visionOS Safari has the same user agent as Safari on a Mac, so the UA
+  // exception can't spot it; but only visionOS's Safari has navigator.xr.
+  if (isHeadsetSafari()) {
+    return false;
   }
 
   if (activationMode === 'always') {
@@ -237,6 +254,7 @@ function initDevRuntime(config: ProcessedDevOptions): void {
       ? META_VR_GLASSES_WITH_GAZE
       : deviceConfig || metaQuest3;
     const xrDevice = new XRDevice(finalDeviceConfig);
+    (window as any).IWER_DEVICE = xrDevice;
 
     // Managed sessions can render on demand: keep drawn frames on the
     // emulator's canvas and draw the AR room only when the app draws.
@@ -317,7 +335,10 @@ function initDevRuntime(config: ProcessedDevOptions): void {
     if (
       !nativeOverrideRequested &&
       !targetPreviewActive &&
-      (!config.ai || !isManagedTab || config.ai.devUI)
+      (!config.ai || !isManagedTab || config.ai.devUI) &&
+      // DevUI reads both controllers' poses; a device with none (the Vision
+      // Pro) is driven through window.IWER_DEVICE instead.
+      finalDeviceConfig.controllerConfig
     ) {
       xrDevice.installDevUI(DevUI);
     }
@@ -391,6 +412,7 @@ function initDevRuntime(config: ProcessedDevOptions): void {
     // Expose for debugging
     (window as any).IWER_DEVICE = xrDevice;
   } catch (error) {
+    (window as any).__IWSDK_DEV_ACTIVATION_ERROR = error;
     console.error('[IWSDK Dev] ❌ Failed to activate runtime:', error);
   }
 }

@@ -1,0 +1,3 @@
+[submodule "vision-xr-emulator"]
+	path = vision-xr-emulator
+	url = https://github.com/nguylinc/vision-xr-emulator.git

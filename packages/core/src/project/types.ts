@@ -175,6 +175,7 @@ export interface ProjectWorldConfiguration {
 }
 
 export type ProjectEmulatorDevice =
+  | 'appleVisionPro'
   | 'metaQuest2'
   | 'metaQuest3'
   | 'metaQuestPro'

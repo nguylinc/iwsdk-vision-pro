@@ -327,6 +327,7 @@
       "properties": {
         "device": {
           "enum": [
+            "appleVisionPro",
             "metaQuest2",
             "metaQuest3",
             "metaQuestPro",

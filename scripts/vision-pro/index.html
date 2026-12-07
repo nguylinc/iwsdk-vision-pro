@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IWSDK on the Vision Pro</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f6f4;
+        --surface: #ffffff;
+        --ink: #1d1d1f;
+        --muted: #6e6e73;
+        --line: #e3e3e0;
+        --accent: #0a66d8;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #121214;
+          --surface: #1c1c1f;
+          --ink: #f2f2f4;
+          --muted: #a1a1a6;
+          --line: #2e2e33;
+          --accent: #5aa2ff;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 18px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 40px 24px 64px;
+      }
+      h1 {
+        font-size: 30px;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 15px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        margin: 36px 0 12px;
+      }
+      p {
+        color: var(--muted);
+        margin: 0 0 12px;
+      }
+      a.card {
+        display: block;
+        padding: 20px 22px;
+        margin: 0 0 12px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: var(--surface);
+        color: inherit;
+        text-decoration: none;
+      }
+      a.card:hover {
+        border-color: var(--accent);
+      }
+      .title {
+        font-size: 21px;
+        font-weight: 600;
+        color: var(--accent);
+      }
+      .what {
+        margin-top: 4px;
+        color: var(--muted);
+      }
+      ul.later {
+        margin: 0;
+        padding-left: 20px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>IWSDK on the Vision Pro</h1>
+      <p>
+        Meta's Immersive Web SDK examples, ported to visionOS Safari. Open one,
+        tap Enter VR, then look at something and pinch: the pinch acts where you
+        look. A near pinch grabs what your hand is on.
+      </p>
+
+      <h2>Ported</h2>
+      <a class="card" href="./grab/">
+        <div class="title">Grab</div>
+        <div class="what">
+          Distance grab (look and pinch: the pyramid comes to your hand),
+          one-hand grab (pinch with your hand on a map pin), two-hand grab, and
+          the panel's buttons.
+        </div>
+      </a>
+
+      <h2>Not yet ported</h2>
+      <ul class="later">
+        <li>Locomotion, Physics, Audio, Poke, Gaze + Pinch, Layers, Browser-first</li>
+        <li>
+          Environment Raycast, Scene Understanding, Depth Occlusion: these need
+          AR, which visionOS Safari doesn't offer
+        </li>
+      </ul>
+    </main>
+  </body>
+</html>

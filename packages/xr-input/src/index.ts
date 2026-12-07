@@ -29,6 +29,7 @@ export * from './rig/xr-origin.js';
 
 // entry
 export * from './xr-input-manager.js';
+export * from './transient-pointer.js';
 export * from './pointer/grab-pointer.js';
 export * from './pointer/touch-pointer.js';
 export * from './pointer/ray-pointer.js';

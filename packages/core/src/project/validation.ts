@@ -30,6 +30,7 @@ const REFERENCE_SPACE_TYPES = [
 const OFFER_VALUES = ['none', 'once', 'always'] as const;
 const AGENT_GUIDANCE_MODES = ['auto', 'warn', 'off'] as const;
 const DEVICES = [
+  'appleVisionPro',
   'metaQuest2',
   'metaQuest3',
   'metaQuestPro',

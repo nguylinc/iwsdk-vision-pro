@@ -119,6 +119,7 @@
       "@isaacs/brace-expansion": "5.0.1",
       "@protobufjs/utf8": "1.1.1",
       "@types/three": "0.185.4",
+      "iwer": "link:./vision-xr-emulator/packages/iwer",
       "@vitest/coverage-v8": "4.1.11",
       "ajv@<7": "6.15.0",
       "axios": "^1.18.0",
