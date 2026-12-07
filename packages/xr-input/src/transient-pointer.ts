@@ -46,7 +46,8 @@ class TransientBinding {
   readonly pressPoint = new Vector3();
   hasPressPoint = false;
   aimReady = false;
-  readonly aimOffset = new Quaternion();
+  /** The held ray's direction: from the hand through the press point. */
+  readonly aim = new Quaternion();
 
   constructor(readonly source: XRInputSource) {}
 
@@ -57,7 +58,6 @@ class TransientBinding {
 }
 
 const aimMatrix = new Matrix4();
-const aimQuaternion = new Quaternion();
 
 /**
  * Routes `transient-pointer` input sources (visionOS's gaze and pinch, one per
@@ -212,19 +212,20 @@ export class TransientPointerBridge {
     ray.matrix.copy(binding.lastRayMatrix);
     ray.matrix.decompose(ray.position, ray.quaternion, ray.scale);
     if (binding.reportedActive && hands[side]) {
-      // Once pressed, the ray starts at the pinching hand and aims through
-      // where the press landed, turning as the pinch turns, as IWSDK's gaze
-      // pointer does on commit: a distance grab pulls to the hand, not the
-      // eyes, and a click releases on what it pressed.
+      // Once pressed, the ray starts at the pinching hand and keeps the
+      // direction from the hand through where the press landed: a distance
+      // grab pulls to the hand, a click releases on what it pressed, and a
+      // held object moves as far as the hand does. visionOS turns its pinch
+      // ray two to three times as far as the hand moves (measured on the
+      // headset), which swung a held object a metre per pinch.
       const grip = gripSpaces[side].position;
       if (binding.hasPressPoint && !binding.aimReady) {
         aimMatrix.lookAt(grip, binding.pressPoint, UP);
-        aimQuaternion.setFromRotationMatrix(aimMatrix);
-        binding.aimOffset.copy(ray.quaternion).invert().multiply(aimQuaternion);
+        binding.aim.setFromRotationMatrix(aimMatrix);
         binding.aimReady = true;
       }
       if (binding.aimReady) {
-        ray.quaternion.multiply(binding.aimOffset);
+        ray.quaternion.copy(binding.aim);
       }
       ray.position.copy(grip);
       ray.matrix.compose(ray.position, ray.quaternion, ray.scale);

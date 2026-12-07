@@ -246,6 +246,45 @@ describe('TransientPointerBridge', () => {
     expect(forward.angleTo(toPress)).toBeLessThan(1e-6);
   });
 
+  it('keeps the held ray from turning when the pinch ray turns, so a held object only moves with the hand', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: undefined, right: hand('right', 0.001) };
+    const source = transient([0, 1.6, 0]);
+    const rays = spaces();
+    const grips = spaces();
+    const live = {
+      inputSources: [hands.right, source],
+    } as unknown as XRSession;
+    let yaw = 0;
+    const turning = {
+      ...(frame() as object),
+      getPose: () => ({
+        transform: {
+          matrix: new Matrix4()
+            .makeRotationY(yaw)
+            .setPosition(0, 1.6, 0)
+            .toArray(),
+        },
+      }),
+    } as unknown as XRFrame;
+
+    bridge.update(live, turning, refSpace, rays, grips, hands);
+    bridge.onSelectEvent(event(source), true);
+    bridge.readSelect('right');
+    const pressed = new Vector3(0, 1.8, -2.4);
+    bridge.setPressPoint('right', pressed);
+    grips.right.position.set(0.3, 1.2, -0.35);
+    bridge.update(live, turning, refSpace, rays, grips, hands);
+    const before = rays.right.quaternion.clone();
+
+    // visionOS turns its pinch ray about 35 degrees for a 12 cm hand move.
+    yaw = 0.6;
+    grips.right.position.set(0.42, 1.2, -0.35);
+    bridge.update(live, turning, refSpace, rays, grips, hands);
+    expect(rays.right.quaternion.angleTo(before)).toBeLessThan(1e-6);
+    expect(rays.right.position).toEqual(new Vector3(0.42, 1.2, -0.35));
+  });
+
   it('falls back to the right side and moves its grip when no hand is tracked', () => {
     const bridge = new TransientPointerBridge();
     const hands = { left: undefined, right: undefined };
