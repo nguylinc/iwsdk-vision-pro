@@ -63,12 +63,32 @@ PATH=<a folder with a pnpm shim>:$PATH bash scripts/build-tgz.sh   # it needs pn
 ## Deploy
 
 ```bash
-scripts/vision-pro/deploy.sh            # every example scripts/vision-pro/index.html links
-scripts/vision-pro/deploy.sh grab       # one
+scripts/vision-pro/deploy.sh                       # every example scripts/vision-pro/index.html links
+scripts/vision-pro/deploy.sh --branch try-it grab  # a preview of one: https://try-it.iwsdk-vision-pro.pages.dev
 ```
 
 It builds each example into one folder with the index and runs `wrangler pages deploy` to the Pages project
-`iwsdk-vision-pro`, with the Cloudflare token from rinkagu's `infra/scripts/shared-env.sh`.
+`iwsdk-vision-pro`, with the Cloudflare token from rinkagu's `infra/scripts/shared-env.sh`. A deploy replaces the
+whole site, so the main site gets every example; try one alone on a `--branch` preview. Pages are served `no-store`,
+so a reload on the headset gets the latest build.
+
+## Headset debugging
+
+Every deployed page carries `scripts/vision-pro/headset-debug/`'s logger and recorder, off unless the headset debug
+server answers. To see what a headset run did:
+
+1. Start the server on hetzner, on the dev tunnel's spare (https://tunnel.rinkagu.com, port 5173):
+   `bgrun headset-debug bun scripts/vision-pro/headset-debug/server.ts`.
+2. The user enters VR on any example (a page loaded before the server started picks it up within 10 s).
+3. Read the run:
+   - `/tmp/vp-input.log`: JSON lines of the session's input sources, select and squeeze events (grip, ray and
+     fingertips), and every pinch's poses ten times a second while it's held.
+   - `/tmp/vp-frames/<session>.mp4`: the left eye at 640 px wide, five frames a second, made when the session ends;
+     its frames are JPEGs in `/tmp/vp-frames/<session>/`.
+
+With the server stopped, a page asks its `/ping` once and does nothing more: no frame reads, no uploads. The recorder
+finds the eye's drawn area once per session: visionOS's viewports (4493 × 3604 an eye) are larger than what can be
+read back, and the framebuffer is multisampled, so it copies 1:1 before scaling down.
 
 [upstream]: https://github.com/facebook/immersive-web-sdk
 [site]: https://iwsdk-vision-pro.pages.dev
