@@ -1,7 +1,7 @@
 # IWSDK on the Apple Vision Pro
 
 A fork of [facebook/immersive-web-sdk][upstream] whose examples run in visionOS Safari, as a reference of WebXR
-design patterns. Live at [iwsdk-vision-pro.pages.dev][site].
+design patterns. They run on the headset in [Isokai's Lab][lab] (see "Where the examples run").
 
 ## What visionOS Safari gives a page
 
@@ -72,22 +72,23 @@ PATH=<a folder with a pnpm shim>:$PATH bash scripts/build-tgz.sh   # it needs pn
 (cd examples/grab && npm install)
 ```
 
-## Deploy
+## Where the examples run
 
-```bash
-scripts/vision-pro/deploy.sh                       # every example scripts/vision-pro/index.html links
-scripts/vision-pro/deploy.sh --branch try-it grab  # a preview of one: https://try-it.iwsdk-vision-pro.pages.dev
-```
+Isokai has this fork as its `iwsdk-vision-pro` submodule and runs each example with an `iwsdk.config.json` in its
+[Lab][lab] (`/lab/<id>`), built from source on Isokai's own three.js. An example counts as ported to the Vision Pro
+once `scripts/vision-pro/index.html` has a card linking `./<id>/`; the Lab marks it so after Isokai's submodule bump.
+Isokai's `frontend/vite/labExamples.ts` stands in for IWSDK's Vite plugin, so an example keeps one
+`virtual:iwsdk-project` import in `src/index.ts`, `World.create` on `#scene-container`, and its files fetched through
+`BASE_URL`.
 
-It builds each example into one folder with the index and runs `wrangler pages deploy` to the Pages project
-`iwsdk-vision-pro`, with the Cloudflare token from rinkagu's `infra/scripts/shared-env.sh`. A deploy replaces the
-whole site, so the main site gets every example; try one alone on a `--branch` preview. Pages are served `no-store`,
-so a reload on the headset gets the latest build.
+The examples were first hosted on their own Cloudflare Pages site, iwsdk-vision-pro.pages.dev, published by
+`scripts/vision-pro/deploy.sh`; both were removed on 2026-12-08 once the Lab ran them (the script is in git at
+5d2d1e6).
 
 ## Headset debugging
 
-Every deployed page carries `scripts/vision-pro/headset-debug/`'s logger and recorder, off unless the headset debug
-server answers. To see what a headset run did:
+`scripts/vision-pro/headset-debug/`'s logger and recorder record a headset run, off unless their server answers; a
+page loads them before IWSDK (Isokai's 3D view and Lab import them). To see what a headset run did:
 
 1. Start the server on hetzner, on the dev tunnel's spare (https://tunnel.rinkagu.com, port 5173):
    `bgrun headset-debug bun scripts/vision-pro/headset-debug/server.ts`.
@@ -109,8 +110,9 @@ read back, and the framebuffer is multisampled, so it copies 1:1 before scaling 
 ## The bench
 
 `examples/bench` draws one scene three ways, plain three.js, React Three Fiber and IWSDK's ECS, on the same three.js
-and renderer settings, and times every frame the same way. Deploy it alone to a preview (`deploy.sh --branch bench
-bench`, so the main site is untouched), then open `?kit=three|r3f|ecs` with `&n=` chairs, `&tiles=` a side, `&anim=0`
+and renderer settings, and times every frame the same way. It ran from a Pages preview, removed with the site on
+2026-12-08 (it has no `iwsdk.config.json`, so the Lab doesn't list it): a rerun needs it built and served again. Then
+open `?kit=three|r3f|ecs` with `&n=` chairs, `&tiles=` a side, `&anim=0`
 and `&sprites=` (a Studio character, `&set=`, default `polka192`):
 
 - It measures the page on load, and a VR session for 15 s after Enter VR, then ends the session by itself. Results
@@ -124,5 +126,5 @@ and `&sprites=` (a Studio character, `&set=`, default `polka192`):
   4.05 ms IWSDK (2026-12-07).
 
 [upstream]: https://github.com/facebook/immersive-web-sdk
-[site]: https://iwsdk-vision-pro.pages.dev
+[lab]: https://isokai.com/lab
 [emulator]: https://github.com/nguylinc/vision-xr-emulator
