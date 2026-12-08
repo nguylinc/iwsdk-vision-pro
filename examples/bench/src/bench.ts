@@ -107,18 +107,29 @@ const pct = (sorted: number[], p: number) =>
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
+// The measurement running now: entering VR during the page's own cancels it, so
+// the two never share frames.
+let timers: ReturnType<typeof setTimeout>[] = [];
+
 function measure(mode: 'vr' | 'page', session?: XRSession): void {
+  timers.forEach(clearTimeout);
+  frames = null;
   onStatus(`warming up (${WARM_MS[mode] / 1000} s)…`);
-  setTimeout(() => {
-    frames = new Map();
-    onStatus(`measuring (${MEASURE_MS[mode] / 1000} s)…`);
+  timers = [
     setTimeout(() => {
-      const got = frames!;
-      frames = null;
-      report(mode, got, session);
-      void session?.end().catch(() => {});
-    }, MEASURE_MS[mode]);
-  }, WARM_MS[mode]);
+      const got = new Map<number, number>();
+      frames = got;
+      lastInfo = { calls: 0, triangles: 0 };
+      onStatus(`measuring (${MEASURE_MS[mode] / 1000} s)…`);
+      timers = [
+        setTimeout(() => {
+          frames = null;
+          report(mode, got, session);
+          void session?.end().catch(() => {});
+        }, MEASURE_MS[mode]),
+      ];
+    }, WARM_MS[mode]),
+  ];
 }
 
 function report(
