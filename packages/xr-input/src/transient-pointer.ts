@@ -59,6 +59,14 @@ class TransientBinding {
   armed = false;
   /** The held ray's direction: from the hand through the press point. */
   readonly aim = new Quaternion();
+  /** The hand's turn now (its wrist, else the pinch's grip), held through lost frames. */
+  readonly handTurn = new Quaternion();
+  hasHandTurn = false;
+  /** Where the hand's turn was read from, so the press and now compare alike. */
+  handTurnFrom: 'wrist' | 'grip' | null = null;
+  /** The hand's turn when the aim was set: the held ray turns as the hand has since. */
+  readonly handTurnAtAim = new Quaternion();
+  hasHandTurnAtAim = false;
   /**
    * Where the fingers pinch (the source's grip space), smoothed, and held at
    * its last value through frames the headset has no pose for.
@@ -101,6 +109,7 @@ class TransientBinding {
 }
 
 const aimMatrix = new Matrix4();
+const handDelta = new Quaternion();
 
 /**
  * Routes `transient-pointer` input sources (visionOS's gaze and pinch, one per
@@ -230,6 +239,7 @@ export class TransientPointerBridge {
             : undefined,
           performance.now(),
         );
+        this.sampleHandTurn(binding, frame, refSpace, hands[binding.side]);
       }
       if (binding.hasRayPose) {
         this.writeRay(binding, binding.side, raySpaces, gripSpaces, hands);
@@ -294,9 +304,21 @@ export class TransientPointerBridge {
         aimMatrix.lookAt(grip, binding.pressPoint, UP);
         binding.aim.setFromRotationMatrix(aimMatrix);
         binding.aimReady = true;
+        binding.hasHandTurnAtAim = binding.hasHandTurn;
+        binding.handTurnAtAim.copy(binding.handTurn);
       }
       if (binding.aimReady) {
+        // The held ray turns as the hand has turned since the press, so a held
+        // object turns with the wrist (visionOS's own ray turns two to three
+        // times as far, so it isn't used).
         ray.quaternion.copy(binding.aim);
+        if (binding.hasHandTurnAtAim && binding.hasHandTurn) {
+          handDelta
+            .copy(binding.handTurnAtAim)
+            .invert()
+            .premultiply(binding.handTurn);
+          ray.quaternion.premultiply(handDelta);
+        }
       }
       ray.position.copy(grip);
       ray.matrix.compose(ray.position, ray.quaternion, ray.scale);
@@ -306,6 +328,35 @@ export class TransientPointerBridge {
       grip.matrix.copy(binding.lastRayMatrix);
       grip.matrix.decompose(grip.position, grip.quaternion, grip.scale);
     }
+  }
+
+  private sampleHandTurn(
+    binding: TransientBinding,
+    frame: XRFrame,
+    refSpace: XRReferenceSpace,
+    hand: XRInputSource | undefined,
+  ): void {
+    const wrist = hand?.hand?.get('wrist');
+    const wristTurn = wrist
+      ? frame.getJointPose?.(wrist, refSpace)?.transform.orientation
+      : undefined;
+    const gripSpace = binding.source.gripSpace;
+    const gripTurn =
+      !wristTurn && gripSpace
+        ? frame.getPose(gripSpace, refSpace)?.transform.orientation
+        : undefined;
+    const turn = wristTurn ?? gripTurn;
+    const from = wristTurn ? 'wrist' : gripTurn ? 'grip' : null;
+    if (!turn || !from) {
+      return;
+    }
+    // A change of source mid-pinch would read as a turn: keep the first.
+    if (binding.handTurnFrom && binding.handTurnFrom !== from) {
+      return;
+    }
+    binding.handTurnFrom = from;
+    binding.handTurn.set(turn.x, turn.y, turn.z, turn.w).normalize();
+    binding.hasHandTurn = true;
   }
 
   private pickSide(

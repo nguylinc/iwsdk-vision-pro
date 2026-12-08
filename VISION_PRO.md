@@ -45,7 +45,8 @@ pinch; never a step that needs walking up to something, standing, a thumbstick o
 - **Grabs work from the seat** (`packages/core/src/grab/grab-system.ts` `isTransientRay`): upstream's one- and
   two-hand grabs refuse rays, so they need a hand at the object. Here they take a ray a visionOS pinch drives: look
   and pinch to move a thing, pinch with both hands and spread them to scale it, as visionOS's own apps do. Quest's
-  rays are still refused.
+  rays are still refused. A held thing turns with the wrist (`transient-pointer.ts`: the held ray takes the wrist
+  joint's turn since the press; visionOS's own pinch ray turns two to three times as far, so it isn't used).
 - **The emulator stays off on the headset** (`packages/vite-plugin-dev/src/injection-template.ts`): built examples
   inject IWER everywhere but in Quest Browser; a Safari that has `navigator.xr` is visionOS's, so it keeps its
   own WebXR.

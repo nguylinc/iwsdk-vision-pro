@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import { Group, Matrix4, Vector3 } from 'three';
+import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   isNonSelectingHand,
@@ -291,6 +291,58 @@ describe('TransientPointerBridge', () => {
     bridge.update(live, turning, refSpace, rays, grips, hands);
     expect(rays.right.quaternion.angleTo(before)).toBeLessThan(1e-6);
     expect(rays.right.position).toEqual(new Vector3(0.42, 1.2, -0.35));
+  });
+
+  it('turns the held ray as the wrist turns, so a held object turns with the hand', () => {
+    const bridge = new TransientPointerBridge();
+    const right = hand('right', 0.001);
+    const wrist = { gap: 0, name: 'wrist' };
+    (right.hand as unknown as Map<string, object>).set('wrist', wrist);
+    const hands = { left: undefined, right };
+    const source = transient([0, 1.6, 0]);
+    const rays = spaces();
+    const grips = spaces();
+    const live = {
+      inputSources: [right, source],
+    } as unknown as XRSession;
+    const wristTurn = new Quaternion().setFromEuler(new Euler(0.2, 0.1, 0));
+    const base = frame();
+    const tracking = {
+      ...(base as object),
+      getJointPose: (joint: { gap: number; name: string }, space: never) =>
+        joint === wrist
+          ? {
+              transform: {
+                position: { x: 0.3, y: 1.1, z: -0.3 },
+                orientation: {
+                  x: wristTurn.x,
+                  y: wristTurn.y,
+                  z: wristTurn.z,
+                  w: wristTurn.w,
+                },
+              },
+            }
+          : base.getJointPose!(joint as never, space),
+    } as unknown as XRFrame;
+
+    bridge.update(live, tracking, refSpace, rays, grips, hands);
+    bridge.onSelectEvent(event(source), true);
+    bridge.readSelect('right');
+    bridge.setPressPoint('right', new Vector3(0, 1.8, -2.4));
+    grips.right.position.set(0.3, 1.2, -0.35);
+    bridge.update(live, tracking, refSpace, rays, grips, hands);
+    const before = rays.right.quaternion.clone();
+
+    // A quarter turn of the wrist about the arm turns the ray as much.
+    const twist = new Quaternion().setFromAxisAngle(
+      new Vector3(0, 0, -1),
+      Math.PI / 2,
+    );
+    wristTurn.premultiply(twist);
+    bridge.update(live, tracking, refSpace, rays, grips, hands);
+    const expected = before.clone().premultiply(twist);
+    expect(rays.right.quaternion.angleTo(expected)).toBeLessThan(1e-6);
+    expect(rays.right.quaternion.angleTo(before)).toBeCloseTo(Math.PI / 2, 6);
   });
 
   it('starts the held ray at the pinch, and holds it when the headset loses the pinch', () => {
