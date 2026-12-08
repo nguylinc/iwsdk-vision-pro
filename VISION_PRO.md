@@ -23,6 +23,9 @@ pinch; never a step that needs walking up to something, standing, a thumbstick o
 
 ## What this fork changes
 
+- **A World holds 10,000 entities, or `entityCapacity`** (`packages/core/src/ecs/world.ts`): upstream's is elics'
+  default, 1,000, sized up front for every component and never grown, so the 1,001st entity throws a RangeError
+  (the bench's 1,600 floor tiles, 2026-12-08).
 - **The pinch selects where you look** (`packages/xr-input/src/transient-pointer.ts`): upstream drops select
   events from anything but a left or right hand. `TransientPointerBridge` binds the transient pointer to the hand
   whose thumb and index tips touch, aims that side's ray with it and feeds that side its select edges, so IWSDK's
@@ -102,8 +105,8 @@ and `&sprites=` (a Studio character, `&set=`, default `polka192`):
 - The sprites' atlas comes from the headset debug server (`/sprites/<set>.png`, built by `headset-debug/sprites.ts`
   from `~/.local/share/isokai/sets/<set>/`), so the character's art stays off the public site and the repo: start
   the server before a run with sprites.
-- IWSDK's World holds at most 1,000 entities (elics' default capacity), so the ECS kit keeps the tiles under one
-  entity, and chairs plus sprites must stay below about 950.
+- The ECS kit makes every tile, chair and sprite an entity, which needs the fork's entity capacity (10,000; 900
+  chairs, 600 sprites and the floor are about 3,100).
 - Results so far (Vision Pro, 900 chairs): all three at 90 fps; JS time a frame 2.97 ms three.js, 3.50 ms R3F,
   4.05 ms IWSDK (2026-12-07).
 
