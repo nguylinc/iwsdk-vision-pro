@@ -1,7 +1,7 @@
 // The scene the IWSDK way: every tile and chair an entity, and a system that
 // spins the chairs with a Spin component.
 import { createComponent, createSystem, Types, World } from '@iwsdk/core';
-import { Group, Mesh } from 'three';
+import { Group, Mesh, type MeshBasicMaterial, type PlaneGeometry } from 'three';
 import { type Params, sceneReady } from '../bench';
 import {
   chairSpots,
@@ -13,6 +13,15 @@ import {
   SKY,
   tileSpots,
 } from '../scene';
+import {
+  drawWalker,
+  loadCrowdArt,
+  makeSprite,
+  makeWalkers,
+  stepWalker,
+  viewerAt,
+  type Walker,
+} from '../sprites';
 
 const Spin = createComponent('Spin', {
   speed: { type: Types.Float32, default: 1 },
@@ -22,6 +31,58 @@ class SpinSystem extends createSystem({ spinning: { required: [Spin] } }) {
   update(delta: number) {
     for (const entity of this.queries.spinning.entities) {
       entity.object3D!.rotation.y += entity.getValue(Spin, 'speed')! * delta;
+    }
+  }
+}
+
+const f32 = { type: Types.Float32, default: 0 } as const;
+const WalkerC = createComponent('Walker', {
+  x: f32,
+  z: f32,
+  heading: f32,
+  walking: f32,
+  until: f32,
+  t: f32,
+  speed: f32,
+  seed: f32,
+});
+
+let crowd: Awaited<ReturnType<typeof loadCrowdArt>> | undefined;
+const KEYS = ['x', 'z', 'heading', 'until', 't', 'speed', 'seed'] as const;
+const scratch: Walker = {
+  x: 0,
+  z: 0,
+  heading: 0,
+  walking: false,
+  until: 0,
+  t: 0,
+  speed: 0,
+  seed: 0,
+};
+
+// A walker's state lives in the component's typed arrays: read out, stepped, and written back each frame.
+class WalkerSystem extends createSystem({ walkers: { required: [WalkerC] } }) {
+  update(delta: number, time: number) {
+    const view = viewerAt(this.world.renderer, this.world.camera);
+    for (const entity of this.queries.walkers.entities) {
+      for (const k of KEYS) {
+        scratch[k] = entity.getValue(WalkerC, k)!;
+      }
+      scratch.walking = entity.getValue(WalkerC, 'walking') === 1;
+      stepWalker(scratch, delta, time);
+      for (const k of KEYS) {
+        entity.setValue(WalkerC, k, scratch[k]);
+      }
+      entity.setValue(WalkerC, 'walking', scratch.walking ? 1 : 0);
+      const mesh = entity.object3D as Mesh<PlaneGeometry, MeshBasicMaterial>;
+      drawWalker(
+        scratch,
+        mesh,
+        mesh.material.map!,
+        crowd!.atlas,
+        view.x,
+        view.z,
+      );
     }
   }
 }
@@ -67,6 +128,17 @@ export async function run(p: Params, root: HTMLElement) {
     const entity = world.createTransformEntity(obj);
     if (p.anim) {
       entity.addComponent(Spin, { speed: s.speed });
+    }
+  }
+  if (p.sprites) {
+    crowd = await loadCrowdArt(p.set);
+    world.registerComponent(WalkerC);
+    world.registerSystem(WalkerSystem);
+    for (const w of makeWalkers(p.sprites)) {
+      const entity = world.createTransformEntity(
+        makeSprite(crowd.atlas, crowd.texture),
+      );
+      entity.addComponent(WalkerC, { ...w, walking: w.walking ? 1 : 0 });
     }
   }
   sceneReady(world.renderer);

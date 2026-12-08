@@ -8,6 +8,7 @@
 // to /tmp/vp-frames/<session>/, and each session's MP4 to
 // /tmp/vp-frames/<session>.mp4 when it ends.
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { buildAtlas } from './sprites';
 
 const port = Number(process.argv[2] ?? 5173);
 const logFile = process.argv[3] ?? '/tmp/vp-input.log';
@@ -29,6 +30,19 @@ Bun.serve({
     }
     if (url.pathname === '/ping') {
       return ok('headset-debug');
+    }
+    // A Studio set's atlas for the bench's crowd: /sprites/<set>.png, .json.
+    const sprite = /^\/sprites\/([a-z0-9-]+)\.(png|json)$/.exec(url.pathname);
+    if (sprite) {
+      const built = buildAtlas(sprite[1]);
+      if (!built) {
+        return new Response('no such set', { status: 404, headers: cors });
+      }
+      return sprite[2] === 'json'
+        ? Response.json(built.atlas, { headers: cors })
+        : new Response(Bun.file(built.png), {
+            headers: { ...cors, 'content-type': 'image/png' },
+          });
     }
     const sid = (url.searchParams.get('sid') ?? '').replace(/[^\w-]/g, '');
     if (url.pathname === '/frame' && req.method === 'POST' && sid) {

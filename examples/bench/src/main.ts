@@ -30,6 +30,7 @@ function table(results: Result[]): string {
     'chairs',
     'tiles',
     'spin',
+    'sprites',
     'fps',
     'interval p50/p95',
     'slow %',
@@ -45,6 +46,7 @@ function table(results: Result[]): string {
       r.n,
       r.tiles * r.tiles,
       r.anim ? 'yes' : 'no',
+      r.sprites ?? 0,
       r.fps,
       `${r.intervalP50} / ${r.intervalP95}`,
       r.slowPct,
@@ -62,11 +64,11 @@ function table(results: Result[]): string {
 function render(status = '') {
   const kits = KITS.map(
     (k) =>
-      `<a href="${link({ kit: k, n: params?.n ?? 300, tiles: params?.tiles ?? 40, anim: params?.anim === false ? 0 : 1 })}">${KIT_NAMES[k]}</a>`,
+      `<a href="${link({ kit: k, n: params?.n ?? 300, tiles: params?.tiles ?? 40, anim: params?.anim === false ? 0 : 1, sprites: params?.sprites ?? 0 })}">${KIT_NAMES[k]}</a>`,
   ).join('');
   ui.innerHTML = `
     <div><strong>${params ? KIT_NAMES[params.kit] : 'Pick a kit'}</strong>
-      ${params ? `· ${params.n} chairs, ${params.tiles * params.tiles} tiles, spin ${params.anim ? 'on' : 'off'}` : ''}</div>
+      ${params ? `· ${params.n} chairs, ${params.tiles * params.tiles} tiles, spin ${params.anim ? 'on' : 'off'}, ${params.sprites} sprites` : ''}</div>
     <div style="margin:8px 0">${kits}</div>
     ${params ? '<button id="enter">Enter VR</button>' : ''}
     <div id="status">${status}</div>

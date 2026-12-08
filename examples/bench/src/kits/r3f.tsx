@@ -16,6 +16,15 @@ import {
   type Spot,
   tileSpots,
 } from '../scene';
+import {
+  drawWalker,
+  loadCrowdArt,
+  makeSprite,
+  makeWalkers,
+  stepWalker,
+  viewerAt,
+  type Walker,
+} from '../sprites';
 
 function Chair({
   proto,
@@ -43,7 +52,28 @@ function Chair({
   );
 }
 
-function Bench({ p, proto }: { p: Params; proto: Object3D }) {
+type Crowd = Awaited<ReturnType<typeof loadCrowdArt>>;
+
+function Sprite({ crowd, walker }: { crowd: Crowd; walker: Walker }) {
+  const mesh = useMemo(() => makeSprite(crowd.atlas, crowd.texture), [crowd]);
+  useFrame((state, dt) => {
+    const view = viewerAt(state.gl, state.camera);
+    stepWalker(walker, dt, state.clock.elapsedTime);
+    drawWalker(walker, mesh, mesh.material.map!, crowd.atlas, view.x, view.z);
+  });
+  return <primitive object={mesh} />;
+}
+
+function Bench({
+  p,
+  proto,
+  crowd,
+}: {
+  p: Params;
+  proto: Object3D;
+  crowd?: Crowd;
+}) {
+  const walkers = useMemo(() => makeWalkers(p.sprites), [p.sprites]);
   const tiles = useMemo(() => makeTileAssets(), []);
   const lights = useMemo(() => makeLights(), []);
   return (
@@ -63,12 +93,15 @@ function Bench({ p, proto }: { p: Params; proto: Object3D }) {
       {chairSpots(p.n).map((s, i) => (
         <Chair key={i} proto={proto} spot={s} anim={p.anim} />
       ))}
+      {crowd &&
+        walkers.map((w, i) => <Sprite key={i} crowd={crowd} walker={w} />)}
     </>
   );
 }
 
 export async function run(p: Params, root: HTMLElement) {
   const proto = await loadChair();
+  const crowd = p.sprites ? await loadCrowdArt(p.set) : undefined;
   let gl: WebGLRenderer | undefined;
   createRoot(root).render(
     <Canvas
@@ -84,7 +117,7 @@ export async function run(p: Params, root: HTMLElement) {
         sceneReady(gl);
       }}
     >
-      <Bench p={p} proto={proto} />
+      <Bench p={p} proto={proto} crowd={crowd} />
     </Canvas>,
   );
   return {

@@ -20,6 +20,14 @@ import {
   SKY,
   tileSpots,
 } from '../scene';
+import {
+  drawWalker,
+  loadCrowdArt,
+  makeSprite,
+  makeWalkers,
+  stepWalker,
+  viewerAt,
+} from '../sprites';
 
 export async function run(p: Params, root: HTMLElement) {
   const renderer = new WebGLRenderer({ antialias: true });
@@ -57,6 +65,15 @@ export async function run(p: Params, root: HTMLElement) {
     chairs.push({ obj, speed: s.speed });
   }
 
+  const crowd = p.sprites ? await loadCrowdArt(p.set) : undefined;
+  const walkers = crowd
+    ? makeWalkers(p.sprites).map((w) => {
+        const mesh = makeSprite(crowd.atlas, crowd.texture);
+        scene.add(mesh);
+        return { w, mesh };
+      })
+    : [];
+
   const timer = new Timer();
   renderer.setAnimationLoop((t) => {
     timer.update(t);
@@ -64,6 +81,14 @@ export async function run(p: Params, root: HTMLElement) {
     if (p.anim) {
       for (const c of chairs) {
         c.obj.rotation.y += c.speed * dt;
+      }
+    }
+    if (crowd) {
+      const now = timer.getElapsed();
+      const view = viewerAt(renderer, camera);
+      for (const { w, mesh } of walkers) {
+        stepWalker(w, dt, now);
+        drawWalker(w, mesh, mesh.material.map!, crowd.atlas, view.x, view.z);
       }
     }
     renderer.render(scene, camera);

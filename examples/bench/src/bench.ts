@@ -12,7 +12,15 @@ export const KIT_NAMES: Record<Kit, string> = {
   ecs: 'IWSDK ECS',
 };
 
-export type Params = { kit: Kit; n: number; tiles: number; anim: boolean };
+export type Params = {
+  kit: Kit;
+  n: number;
+  tiles: number;
+  anim: boolean;
+  /** Sprites of the Studio set `set` wandering about. */
+  sprites: number;
+  set: string;
+};
 
 export function readParams(): Params | undefined {
   const q = new URLSearchParams(location.search);
@@ -25,6 +33,8 @@ export function readParams(): Params | undefined {
     n: Number(q.get('n') ?? 300),
     tiles: Number(q.get('tiles') ?? 40),
     anim: q.get('anim') !== '0',
+    sprites: Number(q.get('sprites') ?? 0),
+    set: q.get('set') ?? 'polka192',
   };
 }
 
@@ -40,6 +50,7 @@ export type Result = {
   n: number;
   tiles: number;
   anim: boolean;
+  sprites?: number;
   at: string;
   frames: number;
   fps: number;
@@ -153,6 +164,7 @@ function report(
     n: params.n,
     tiles: params.tiles,
     anim: params.anim,
+    sprites: params.sprites,
     at: new Date().toISOString(),
     frames: times.length,
     fps: span ? r1(((times.length - 1) * 1000) / span) : 0,
