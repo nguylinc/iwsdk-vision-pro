@@ -98,6 +98,10 @@ server answers. To see what a headset run did:
    - `/tmp/vp-frames/<session>.mp4`: the left eye at 640 px wide, five frames a second, made when the session ends;
      its frames are JPEGs in `/tmp/vp-frames/<session>/`.
 
+A page can send them to a server of its own instead: set `window.__headsetDebug = { server, headers: async () => ({...})
+}` before the scripts load. Isokai's 3D view and Lab do, to its API (`/api/headset/*`, kept for the owner in the
+stage's `headset/` folder), so no server on the tunnel is needed for them.
+
 With the server stopped, a page asks its `/ping` once and does nothing more: no frame reads, no uploads. The recorder
 finds the eye's drawn area once per session: visionOS's viewports (4493 × 3604 an eye) are larger than what can be
 read back, and the framebuffer is multisampled, so it copies 1:1 before scaling down.

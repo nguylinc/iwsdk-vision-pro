@@ -2,11 +2,16 @@
 // frames a second, posted as JPEGs to the log server, which makes an MP4 when
 // the session ends.
 (() => {
-  const SERVER = 'https://tunnel.rinkagu.com';
+  // The logger's fetch (logger.js loads first): to the page's own server if it
+  // names one, else the dev tunnel's spare.
+  const post = (path, init) =>
+    window.__headsetDebugFetch
+      ? window.__headsetDebugFetch(path, init)
+      : fetch('https://tunnel.rinkagu.com' + path, init);
   const WIDTH = 640;
   const INTERVAL_MS = 200;
   const note = (kind, data) =>
-    fetch(SERVER + '/log', {
+    post('/log', {
       method: 'POST',
       body: JSON.stringify([
         { t: Math.round(performance.now()), kind, ...data },
@@ -287,7 +292,7 @@
             uploads--;
             return;
           }
-          fetch(`${SERVER}/frame?sid=${sid}&n=${n}&t=${at}`, {
+          post(`/frame?sid=${sid}&n=${n}&t=${at}`, {
             method: 'POST',
             body: blob,
           })
@@ -324,7 +329,7 @@
       note('recording-end', { sid, frames });
       setTimeout(
         () =>
-          fetch(`${SERVER}/video-done?sid=${sid}`, {
+          post(`/video-done?sid=${sid}`, {
             method: 'POST',
             keepalive: true,
           }).catch(() => {}),

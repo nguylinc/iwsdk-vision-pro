@@ -2,7 +2,17 @@
 // to see what visionOS gives. Off (events dropped) unless that server answers
 // its /ping: deploy.sh puts this in every page, and server.ts turns it on.
 (() => {
+  // A page can name its own server and sign its requests, before this loads:
+  // window.__headsetDebug = { server, headers: async () => ({...}) } (Isokai
+  // sends them to its API, signed in as the owner). Otherwise the dev tunnel's
+  // spare, where server.ts runs.
   const SERVER = 'https://tunnel.rinkagu.com';
+  window.__headsetDebugFetch = async (path, init = {}) => {
+    const own = window.__headsetDebug;
+    const headers = { ...init.headers, ...(await own?.headers?.()) };
+    return fetch((own?.server ?? SERVER) + path, { ...init, headers });
+  };
+  const post = window.__headsetDebugFetch;
   let on = null;
   let askedAt = -Infinity;
   // Another dev server on the tunnel's spare answers any path, so the server
@@ -11,7 +21,7 @@
   window.__headsetDebugOn = () => {
     if (!on || performance.now() - askedAt > 10000) {
       askedAt = performance.now();
-      on = fetch(SERVER + '/ping', { signal: AbortSignal.timeout(2000) })
+      on = post('/ping', { signal: AbortSignal.timeout(2000) })
         .then((r) => (r.ok ? r.text() : ''))
         .then((text) => text === 'headset-debug')
         .catch(() => false);
@@ -24,7 +34,7 @@
     const body = JSON.stringify(queue.splice(0));
     window.__headsetDebugOn().then((ok) => {
       if (ok)
-        fetch(SERVER + '/log', { method: 'POST', body, keepalive: true }).catch(
+        post('/log', { method: 'POST', body, keepalive: true }).catch(
           () => {},
         );
     });
