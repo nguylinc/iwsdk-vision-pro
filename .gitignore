@@ -92,6 +92,10 @@ docs/api/
 # Auto generated version files
 **/version.ts
 **/version.js
+# Kept: Isokai builds these packages from their source, with no prebuild to write them.
+!packages/core/src/version.ts
+!packages/locomotor/src/version.ts
+!packages/xr-input/src/version.ts
 
 # Local playground (created via `node packages/create/dist/cli.js playground`)
 /playground/

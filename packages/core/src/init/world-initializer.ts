@@ -362,7 +362,7 @@ export async function initializeWorld(
   setupRenderLoop(world, renderer);
 
   // Setup resize handling
-  setupResizeHandling(world, camera, renderer);
+  setupResizeHandling(world, camera, renderer, container);
 
   // Setup MCP runtime for framework-specific tools (dev only).
   // In production Vite builds, import.meta.env.DEV is false and this entire
@@ -488,9 +488,10 @@ export function extractConfiguration(options: WorldOptions) {
  */
 function setupRendering(sceneContainer: HTMLElement, config: any) {
   // Camera Setup
+  const { width, height } = containerSize(sceneContainer);
   const camera = new PerspectiveCamera(
     config.cameraFov,
-    window.innerWidth / window.innerHeight,
+    width / height,
     config.cameraNear,
     config.cameraFar,
   );
@@ -508,7 +509,7 @@ function setupRendering(sceneContainer: HTMLElement, config: any) {
     stencil: config.stencil,
   });
   renderer.setPixelRatio(window.devicePixelRatio);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(width, height);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.xr.enabled = config.xr.enabled;
   sceneContainer.appendChild(renderer.domElement);
@@ -1082,25 +1083,52 @@ function updateWithoutDrawing(
 }
 
 /**
- * Setup window resize handling
+ * The container's size, so a World can sit inside a page (under its header)
+ * rather than fill the window; the window's while the container has no size
+ * yet (Vision Pro fork).
+ */
+function containerSize(container: HTMLElement): {
+  width: number;
+  height: number;
+} {
+  const width = container.clientWidth || window.innerWidth;
+  const height = container.clientHeight || window.innerHeight;
+  return { width, height };
+}
+
+/**
+ * Keep the camera and canvas the container's size, as the window or the page
+ * around it changes.
  */
 function setupResizeHandling(
   world: World,
   camera: PerspectiveCamera,
   renderer: WebGLRenderer,
+  container: HTMLElement,
 ) {
-  const onWindowResize = () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
+  const onResize = () => {
+    // In a session the XR manager owns the canvas size.
+    if (renderer.xr.isPresenting) {
+      return;
+    }
+    const { width, height } = containerSize(container);
+    camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(width, height);
   };
 
-  window.addEventListener('resize', onWindowResize, false);
-  // Allow World.destroy() to remove this listener (otherwise it fires forever
-  // and pins the camera/renderer captured in the closure).
-  world.addCleanup(() =>
-    window.removeEventListener('resize', onWindowResize, false),
-  );
+  window.addEventListener('resize', onResize, false);
+  const observer =
+    typeof ResizeObserver === 'undefined'
+      ? undefined
+      : new ResizeObserver(onResize);
+  observer?.observe(container);
+  // Allow World.destroy() to remove these (otherwise they fire forever and
+  // pin the camera/renderer captured in the closure).
+  world.addCleanup(() => {
+    window.removeEventListener('resize', onResize, false);
+    observer?.disconnect();
+  });
 }
 
 /**

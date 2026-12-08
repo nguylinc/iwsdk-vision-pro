@@ -1,2 +1,2 @@
-# Generated files specific to xr-input package
-src/gamepad/generated-profiles.ts
+# Generated, but kept: Isokai builds this package from its source, with no prebuild to write it.
+# src/gamepad/generated-profiles.ts
