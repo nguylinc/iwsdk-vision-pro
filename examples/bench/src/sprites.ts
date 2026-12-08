@@ -56,8 +56,9 @@ export type Walker = {
 };
 
 /** The facing (1 to 8) seen from each 45° sector, sector 0 facing the viewer
- * and counting toward the viewer's right, as her drawn facings show them. */
-const FACING_BY_SECTOR = [1, 2, 7, 6, 5, 4, 3, 8];
+ * and counting toward the viewer's right: the template's facings run the
+ * other way (2 front-left, 3 profile left, 7 profile right). */
+const FACING_BY_SECTOR = [1, 8, 7, 6, 5, 4, 3, 2];
 
 export async function loadCrowdArt(
   set: string,

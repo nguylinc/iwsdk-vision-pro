@@ -1,7 +1,8 @@
-// The scene the IWSDK way: every tile and chair an entity, and a system that
-// spins the chairs with a Spin component.
+// The scene the IWSDK way: every tile, chair and sprite an entity, systems
+// that spin the chairs and walk the sprites. It needs the fork's entity
+// capacity (10,000): IWSDK's own World holds 1,000.
 import { createComponent, createSystem, Types, World } from '@iwsdk/core';
-import { Group, Mesh, type MeshBasicMaterial, type PlaneGeometry } from 'three';
+import { Mesh, type MeshBasicMaterial, type PlaneGeometry } from 'three';
 import { type Params, sceneReady } from '../bench';
 import {
   chairSpots,
@@ -110,16 +111,12 @@ export async function run(p: Params, root: HTMLElement) {
     world.scene.add(light);
   }
 
-  // One floor entity holding the tiles: IWSDK's World is elics with its default
-  // 1,000-entity capacity (fixed typed arrays), so 1,600 tile entities overflow it.
   const tiles = makeTileAssets();
-  const floor = new Group();
   for (const t of tileSpots(p.tiles)) {
     const mesh = new Mesh(tiles.geometry, t.dark ? tiles.dark : tiles.light);
     mesh.position.set(t.x, 0, t.z);
-    floor.add(mesh);
+    world.createTransformEntity(mesh);
   }
-  world.createTransformEntity(floor);
   const proto = await loadChair();
   for (const s of chairSpots(p.n)) {
     const obj = proto.clone();

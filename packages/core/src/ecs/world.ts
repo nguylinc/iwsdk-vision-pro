@@ -76,6 +76,9 @@ export type OnXRFrameCallback = (
   time: number,
 ) => void;
 
+/** How many entities a World holds unless `WorldOptions.entityCapacity` says otherwise. */
+export const DEFAULT_ENTITY_CAPACITY = 10_000;
+
 /**
  * Render loop drawing policy. See {@link World.renderMode}.
  * @category Runtime
@@ -182,8 +185,11 @@ export class World extends ElicsWorld {
     indexTipSpaces: { left: Entity; right: Entity };
   };
 
-  constructor() {
-    super();
+  // Vision Pro fork: elics sizes every component's typed arrays for this many
+  // entities up front and never grows them (its default, 1,000, threw a
+  // RangeError past it), so the fork's default is 10,000.
+  constructor(entityCapacity = DEFAULT_ENTITY_CAPACITY) {
+    super({ entityCapacity });
     const originalReleaseFunc = this.entityManager.releaseEntityInstance.bind(
       this.entityManager,
     );

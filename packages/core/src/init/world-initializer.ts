@@ -133,6 +133,13 @@ import {
  * Defaults are tuned for VR; camera and renderer behavior can be customized through {@link WorldOptions.render}.
  */
 export type WorldOptions = {
+  /**
+   * How many entities the World can hold: every component's storage is sized
+   * for this many up front and never grows (Vision Pro fork).
+   * @defaultValue 10000
+   */
+  entityCapacity?: number;
+
   /** Asset manifest to preload before the first frame. */
   assets?: AssetManifest;
 
@@ -306,7 +313,7 @@ export async function initializeWorld(
   armSessionGrantCaptureForOptions(options.xr);
 
   // Create and configure world instance
-  const world = createWorldInstance();
+  const world = createWorldInstance(options.entityCapacity);
   registerApplicationComponents(world, options.components);
   world.componentCatalog = componentCatalogFromComponents(
     IWSDK_BUILTIN_COMPONENTS,
@@ -398,8 +405,8 @@ export async function initializeWorld(
 /**
  * Create a new World instance with basic ECS setup
  */
-function createWorldInstance(): World {
-  const world = new World();
+function createWorldInstance(entityCapacity?: number): World {
+  const world = new World(entityCapacity);
   world
     .registerComponent(Transform)
     .registerComponent(Visibility)
