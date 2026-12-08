@@ -26,6 +26,15 @@ pinch; never a step that needs walking up to something, standing, a thumbstick o
 - **A World holds 10,000 entities, or `entityCapacity`** (`packages/core/src/ecs/world.ts`): upstream's is elics'
   default, 1,000, sized up front for every component and never grown, so the 1,001st entity throws a RangeError
   (the bench's 1,600 floor tiles, 2026-12-08).
+- **A World is its container's size** (`packages/core/src/init/world-initializer.ts`): upstream sizes the canvas
+  and camera to the window, so a World in a page (Isokai's 3D view, under its header) overflowed it. A
+  ResizeObserver keeps it the container's size; while the container has none, the window's.
+- **Isokai builds it from source** (its `iwsdk-vision-pro` submodule, Vite aliases to `packages/*/src`, on Isokai's
+  own three.js r187 rather than super-three: core calls none of super-three's own APIs, and r187 ignores
+  `multiviewStereo`, so there it draws each eye in turn. Whether visionOS Safari offers `OCULUS_multiview` at all
+  is unchecked). So the files the packages' prebuilds generate (each `src/version.ts`, xr-input's
+  `generated-profiles.ts`) are committed. One World per page at a time: elics keeps component data on the
+  component objects, so a second live World stalls the first's level load.
 - **The pinch selects where you look** (`packages/xr-input/src/transient-pointer.ts`): upstream drops select
   events from anything but a left or right hand. `TransientPointerBridge` binds the transient pointer to the hand
   whose thumb and index tips touch, aims that side's ray with it and feeds that side its select edges, so IWSDK's
