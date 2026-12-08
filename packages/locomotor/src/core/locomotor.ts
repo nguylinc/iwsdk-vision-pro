@@ -110,7 +110,10 @@ export class Locomotor {
 
     if (this.useWorker) {
       // Create worker using lazy loading pattern (await will be handled by plugin)
-      this.worker = new Worker(new URL('../worker/worker.js', import.meta.url));
+      // A module worker: built from source (as Isokai does), its file has imports, which a classic worker can't parse.
+      this.worker = new Worker(new URL('../worker/worker.js', import.meta.url), {
+        type: 'module',
+      });
 
       this.worker.postMessage({
         type: MessageType.Init,
