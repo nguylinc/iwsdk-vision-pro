@@ -1,6 +1,8 @@
 // Records what a WebXR session draws: the left eye, scaled to 640 px wide, five
 // frames a second, posted as JPEGs to the log server, which makes an MP4 when
-// the session ends.
+// the session ends. For BURST_MS after each pinch starts it takes every frame,
+// so a flash of a frame or two is caught; a `recording-burst` line gives the
+// first frame's number.
 (() => {
   // The logger's fetch (logger.js loads first): to the page's own server if it
   // names one, else the dev tunnel's spare.
@@ -10,6 +12,7 @@
       : fetch('https://tunnel.rinkagu.com' + path, init);
   const WIDTH = 640;
   const INTERVAL_MS = 200;
+  const BURST_MS = 500;
   const note = (kind, data) =>
     post('/log', {
       method: 'POST',
@@ -179,9 +182,18 @@
       }
     };
 
+    let burstUntil = 0;
+    session.addEventListener('selectstart', () => {
+      burstUntil = performance.now() + BURST_MS;
+      note('recording-burst', { sid, from: frames });
+    });
+
     const capture = (time, frame) => {
-      if (failed || !gl || !ref || time - lastCapture < INTERVAL_MS) return;
-      if (uploads > 10) return; // the network is behind: skip rather than pile up
+      const bursting = time < burstUntil;
+      if (failed || !gl || !ref) return;
+      if (!bursting && time - lastCapture < INTERVAL_MS) return;
+      // The network is behind: skip rather than pile up.
+      if (uploads > (bursting ? 60 : 10)) return;
       const layer = session.renderState.baseLayer;
       const views = frame.getViewerPose(ref)?.views;
       const view = views?.[0];

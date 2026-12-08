@@ -42,7 +42,6 @@ const fragmentShader = `
 `;
 
 const rayPressedColor = new Color(0x3383e6);
-const rayDefaultColor = new Color(0xffffff);
 
 export enum RayDisplayMode {
   Visible = 1,
@@ -55,7 +54,12 @@ export class RayPointer {
   public ray: Mesh<CylinderGeometry, ShaderMaterial>;
   public enabled = true;
   public rayIntersection: Intersection | undefined;
-  public rayDisplayMode: RayDisplayMode = RayDisplayMode.VisibleOnIntersection;
+  /** Never drawn by default: on the Vision Pro a pinch picks what the eyes look
+   * at, and the hand's ray, white between pinches and blue during one, only
+   * streaked across the view the way the hand pointed (the user, 2026-12-08). */
+  public rayDisplayMode: RayDisplayMode = RayDisplayMode.Invisible;
+  /** Pinched now: with VisibleOnIntersection, the ray shows only then. */
+  private pressed = false;
 
   constructor(
     camera: PerspectiveCamera,
@@ -96,7 +100,7 @@ export class RayPointer {
         depthWrite: false,
         uniforms: {
           endValue: { value: 0.75 },
-          color: { value: new Color().copy(rayDefaultColor) },
+          color: { value: new Color().copy(rayPressedColor) },
           opacity: { value: 0 },
         },
       }),
@@ -121,13 +125,11 @@ export class RayPointer {
     this.ray.visible = active && !policy?.forceHideRay;
 
     if (active) {
-      if (pointerEnabled && selectStart) {
-        this.ray.material.uniforms.color.value.copy(rayPressedColor);
-      } else if (pointerEnabled && selectEnd) {
-        this.ray.material.uniforms.color.value.copy(rayDefaultColor);
-      }
+      if (selectStart) this.pressed = true;
+      else if (selectEnd) this.pressed = false;
       // Movement is handled by the owning CombinedPointer aggregator
     }
+    if (!active) this.pressed = false;
     this.updatePointerRendering(active, delta);
   }
 
@@ -147,7 +149,7 @@ export class RayPointer {
           rayOpacityTarget = 0;
           break;
         default:
-          rayOpacityTarget = intersectionValid ? 1 : 0;
+          rayOpacityTarget = intersectionValid && this.pressed ? 1 : 0;
       }
       if (intersectionValid) {
         this.ray.material.uniforms.endValue.value =

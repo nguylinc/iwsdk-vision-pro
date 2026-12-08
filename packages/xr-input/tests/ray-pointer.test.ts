@@ -19,7 +19,7 @@ import {
   type Intersection,
 } from 'three';
 import { describe, expect, test } from 'vitest';
-import { RayPointer } from '../src/pointer/ray-pointer.js';
+import { RayDisplayMode, RayPointer } from '../src/pointer/ray-pointer.js';
 import { isObjectTreeVisible } from '../src/pointer/visibility.js';
 import type { XROrigin } from '../src/rig/xr-origin.js';
 
@@ -201,5 +201,58 @@ describe('RayPointer', () => {
     pointer.dispose();
     geometry.dispose();
     material.dispose();
+  });
+
+  test('the ray is never drawn by default, pinched or not', () => {
+    const ray = new RayPointer(
+      new PerspectiveCamera(),
+      {
+        raySpaces: { left: new Group(), right: new Group() },
+      } as unknown as XROrigin,
+      'left',
+    );
+    ray.pointer.getEnabled = () => true;
+    ray.pointer.getIntersection = () =>
+      ({
+        object: new Mesh(),
+        distance: 1,
+        point: new Vector3(),
+      }) as Intersection as never;
+    ray.update(true, 0.016, 0, true, false);
+    for (let i = 0; i < 30; i++) ray.update(true, 0.016, 0, false, false);
+    expect(ray.ray.material.uniforms.opacity.value).toBe(0);
+    ray.dispose();
+  });
+
+  test('shown on intersection, the ray shows only while pinched, blue, and fades out blue', () => {
+    const ray = new RayPointer(
+      new PerspectiveCamera(),
+      {
+        raySpaces: { left: new Group(), right: new Group() },
+      } as unknown as XROrigin,
+      'left',
+    );
+    ray.rayDisplayMode = RayDisplayMode.VisibleOnIntersection;
+    ray.pointer.getEnabled = () => true;
+    ray.pointer.getIntersection = () =>
+      ({
+        object: new Mesh(),
+        distance: 1,
+        point: new Vector3(),
+      }) as Intersection as never;
+    const opacity = () => ray.ray.material.uniforms.opacity.value;
+    const color = () => ray.ray.material.uniforms.color.value.getHex();
+    // Pointing at something, not pinched: no ray.
+    for (let i = 0; i < 30; i++) ray.update(true, 0.016, 0, false, false);
+    expect(opacity()).toBeLessThan(0.01);
+    ray.update(true, 0.016, 0, true, false);
+    for (let i = 0; i < 30; i++) ray.update(true, 0.016, 0, false, false);
+    expect(opacity()).toBeGreaterThan(0.9);
+    expect(color()).toBe(0x3383e6);
+    ray.update(true, 0.016, 0, false, true);
+    for (let i = 0; i < 60; i++) ray.update(true, 0.016, 0, false, false);
+    expect(opacity()).toBeLessThan(0.05);
+    expect(color()).toBe(0x3383e6);
+    ray.dispose();
   });
 });
