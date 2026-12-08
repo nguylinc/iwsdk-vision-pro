@@ -90,9 +90,10 @@ export function makeSprite(
   let geometry = geometries.get(atlas);
   if (!geometry) {
     geometry = new PlaneGeometry(FRAME_M, FRAME_M);
-    const up = FRAME_M * (1 - atlas.feet.feet / atlas.size) - FRAME_M / 2;
+    // Her feet's pixel (feet down from the frame's top, centre across) at the origin.
+    const up = FRAME_M * (atlas.feet.feet / atlas.size - 0.5);
     const side = FRAME_M * (0.5 - atlas.feet.centre / atlas.size);
-    geometry.translate(side, FRAME_M / 2 + up, 0);
+    geometry.translate(side, up, 0);
     geometries.set(atlas, geometry);
   }
   const map = texture.clone();
