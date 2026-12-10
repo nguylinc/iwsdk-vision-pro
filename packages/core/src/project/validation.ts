@@ -179,6 +179,7 @@ function validateXR(
       'referenceSpace',
       'restoreCameraOnExit',
       'launchOnSessionGranted',
+      'inlineStereo',
       'features',
     ],
     ['mode'],
@@ -203,6 +204,9 @@ function validateXR(
       `${path}.launchOnSessionGranted`,
       issues,
     );
+  }
+  if ('inlineStereo' in xr) {
+    booleanValue(xr.inlineStereo, `${path}.inlineStereo`, issues);
   }
   if ('features' in xr) {
     validateXRFeatures(xr.features, `${path}.features`, issues);
