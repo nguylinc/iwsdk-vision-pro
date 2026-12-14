@@ -52,6 +52,12 @@ const CONFIG_VALUES: Record<string, number> = {
   'angle-45': 45,
   'angle-90': 90,
 };
+/** Meters a look-and-pinch teleport reaches; CONFIG_VALUES' ranges bend a controller's arc. */
+const PINCH_RANGES: Record<string, number> = {
+  'near-range': 4,
+  'normal-range': 10,
+  'far-range': 30,
+};
 
 export const LocomotionSettingsPanel = createComponent(
   'LocomotionSettingsPanel',
@@ -65,20 +71,9 @@ export function configureWelcomePanel(world: World, panel: UIKitMLAsset): void {
   const exitButton = panel.requireElementById('exit-button');
   exitButton.addEventListener('click', () => world.exitXR());
 
-  // visionOS has no thumbsticks to turn with or a menu button for settings.
+  // visionOS has no thumbsticks to turn with (TurnButtonsSystem) or a menu button for settings.
   const controls = panel.requireElementById('xr-controls');
   const intro = panel.requireElementById('intro');
-  const turn = (direction: number) => {
-    const degrees = (world.getSystem(LocomotionSystem) as any).config
-      .turningAngle.value as number;
-    world.player.rotateY((direction * degrees * Math.PI) / 180);
-  };
-  panel
-    .requireElementById('turn-left')
-    .addEventListener('click', () => turn(1));
-  panel
-    .requireElementById('turn-right')
-    .addEventListener('click', () => turn(-1));
   panel
     .requireElementById('settings-button')
     .addEventListener('click', () =>
@@ -133,9 +128,14 @@ export class SettingsSystem extends createSystem({
     let wasImmersive = false;
     this.world.visibilityState.subscribe((state) => {
       const immersive = state !== VisibilityState.NonImmersive;
-      if (immersive && !wasImmersive) {
+      if (immersive !== wasImmersive) {
         this.queries.settingsPanel.entities.forEach((entity) => {
-          entity.object3D!.visible = false;
+          entity.object3D!.visible = !immersive;
+          if (!immersive) {
+            this.showSlidingSettings(
+              (entity.object3D as UIKitMLAsset).document,
+            );
+          }
         });
       }
       wasImmersive = immersive;
@@ -156,6 +156,33 @@ export class SettingsSystem extends createSystem({
 
     this.setupConfigButtons(document, entity, configOptions);
     this.setupTurningMethodVisibility(document, configOptions);
+    // What shows as selected is what's in effect from the start.
+    Object.entries(configOptions).forEach(([key, id]) =>
+      this.applyOption(key, id),
+    );
+  }
+
+  private applyOption(key: string, buttonId: string) {
+    const config = (this.world.getSystem(LocomotionSystem) as any).config;
+    config[key].value = CONFIG_VALUES[buttonId];
+    if (buttonId in PINCH_RANGES) {
+      config.pinchTeleportRange.value = PINCH_RANGES[buttonId];
+    }
+  }
+
+  /** Sliding takes a thumbstick, so without one in XR its settings would do nothing. */
+  private showSlidingSettings(document: UIKitDocument) {
+    const session = this.renderer.xr.getSession();
+    const canSlide =
+      !session ||
+      [...session.inputSources].some(
+        (source) => (source.gamepad?.axes.length ?? 0) >= 4,
+      );
+    for (const id of ['comfort-assist', 'sliding-speed']) {
+      document
+        .getElementById(id)
+        ?.setProperties({ display: canSlide ? 'flex' : 'none' });
+    }
   }
 
   setupConfigButtons(
@@ -209,12 +236,7 @@ export class SettingsSystem extends createSystem({
 
             if (configKey) {
               configOptions[configKey] = buttonId;
-              const value = CONFIG_VALUES[buttonId];
-              if (value !== undefined) {
-                (this.world.getSystem(LocomotionSystem) as any).config[
-                  configKey
-                ].value = Number(value);
-              }
+              this.applyOption(configKey, buttonId);
               updateButtonStyling();
               AudioUtils.play(entity);
 
@@ -264,6 +286,7 @@ export class SettingsSystem extends createSystem({
         entity.object3D!.visible = false;
       } else {
         entity.object3D!.visible = true;
+        this.showSlidingSettings((entity.object3D as UIKitMLAsset).document);
         this.placeSettingsPanel(entity);
       }
     });

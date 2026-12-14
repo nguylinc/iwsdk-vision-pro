@@ -10,6 +10,7 @@ import projectOptions from 'virtual:iwsdk-project';
 import { ElevatorSystem } from './elevator.js';
 import { LapPanelSystem } from './lap-panel.js';
 import { configureWelcomePanel, SettingsSystem } from './panel.js';
+import { TurnButtonsSystem } from './turn-buttons.js';
 
 World.create(
   document.getElementById('scene-container') as HTMLDivElement,
@@ -20,6 +21,8 @@ World.create(
   world
     .registerSystem(SettingsSystem)
     .registerSystem(ElevatorSystem)
-    .registerSystem(LapPanelSystem);
+    .registerSystem(LapPanelSystem)
+    .registerSystem(TurnButtonsSystem);
   world.getSystem(LapPanelSystem)!.panel = panel;
+  world.getSystem(TurnButtonsSystem)!.wire(panel);
 });

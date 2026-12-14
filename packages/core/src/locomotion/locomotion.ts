@@ -60,6 +60,8 @@ export class LocomotionSystem extends createSystem(
     turningSpeed: { type: Types.Float32, default: 180 },
     /** Parabolic ray gravity for teleport guide (negative). */
     rayGravity: { type: Types.Float32, default: -0.4 },
+    /** Farthest look-and-pinch teleport (visionOS), in meters. */
+    pinchTeleportRange: { type: Types.Float32, default: 30 },
     /** Max drop allowed when projecting the player onto walkable surfaces. */
     maxDropDistance: { type: Types.Float32, default: 5.0 },
     /** Jump apex height in meters. */
@@ -125,6 +127,12 @@ export class LocomotionSystem extends createSystem(
           this.locomotor.updateConfig({ rayGravity: value });
           if (this.teleportSystem) {
             this.teleportSystem.config.rayGravity.value = value;
+          }
+        }),
+        this.config.pinchTeleportRange.subscribe((value) => {
+          const pinch = this.world.getSystem(PinchTeleportSystem);
+          if (pinch) {
+            pinch.config.range.value = value;
           }
         }),
         this.config.slidingSpeed.subscribe((value) => {
@@ -208,7 +216,10 @@ export class LocomotionSystem extends createSystem(
       },
     });
     this.world.registerSystem(PinchTeleportSystem, {
-      configData: { locomotor: this.locomotor },
+      configData: {
+        locomotor: this.locomotor,
+        range: this.config.pinchTeleportRange.value,
+      },
     });
     this.world.registerSystem(SlideSystem, {
       configData: {

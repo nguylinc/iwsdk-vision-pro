@@ -23,7 +23,15 @@ type Side = (typeof SIDES)[number];
 
 /** How upright a surface must be to stand on (its normal's y). */
 const MIN_UP = 0.7;
-const MAX_DISTANCE = 30;
+/** How far the gaze looks for ground, past any range, to mark what's too far. */
+const LOOK_DISTANCE = 100;
+const IN_RANGE = 0x00ffff;
+const TOO_FAR = 0xff3b30;
+
+interface Target {
+  point: Vector3;
+  inRange: boolean;
+}
 
 /**
  * Teleport by look and pinch, for visionOS, which has no thumbsticks: look at
@@ -37,6 +45,7 @@ const MAX_DISTANCE = 30;
  * - The target is where the gaze ray meets a {@link LocomotionEnvironment}
  *   facing up, not the arc a controller's teleport draws: the arc from a
  *   seated hand lands short of where you looked.
+ * - Ground past `range` gets a red ring, and letting go stays put.
  *
  * @category Locomotion
  */
@@ -45,23 +54,25 @@ export class PinchTeleportSystem extends createSystem(
   {
     /** Locomotor engine that moves the player. */
     locomotor: { type: Types.Object, default: undefined },
+    /** Farthest teleport, in meters from the eyes. */
+    range: { type: Types.Float32, default: 30 },
   },
 ) {
   private readonly raycaster = new Raycaster();
   private readonly origin = new Vector3();
   private readonly direction = new Vector3();
   private readonly normal = new Vector3();
-  private readonly targets: Record<Side, Vector3 | null> = {
+  private readonly targets: Record<Side, Target | null> = {
     left: null,
     right: null,
   };
-  private marker!: Mesh;
+  private marker!: Mesh<RingGeometry, MeshBasicMaterial>;
 
   init() {
-    this.raycaster.far = MAX_DISTANCE;
+    this.raycaster.far = LOOK_DISTANCE;
     this.marker = new Mesh(
       new RingGeometry(0.12, 0.15).rotateX(-Math.PI / 2).translate(0, 0.02, 0),
-      new MeshBasicMaterial({ color: 0x00ffff }),
+      new MeshBasicMaterial({ color: IN_RANGE }),
     );
     this.marker.visible = false;
     this.scene.add(this.marker);
@@ -83,7 +94,9 @@ export class PinchTeleportSystem extends createSystem(
       }
       const target = this.targets[side];
       if (target && select.end) {
-        (this.config.locomotor.value as Locomotor).teleport(target);
+        if (target.inRange) {
+          (this.config.locomotor.value as Locomotor).teleport(target.point);
+        }
         this.targets[side] = null;
       } else if (target && !select.active) {
         this.targets[side] = null;
@@ -92,12 +105,13 @@ export class PinchTeleportSystem extends createSystem(
     const shown = this.targets.right ?? this.targets.left;
     this.marker.visible = !!shown;
     if (shown) {
-      this.marker.position.copy(shown);
+      this.marker.position.copy(shown.point);
+      this.marker.material.color.setHex(shown.inRange ? IN_RANGE : TOO_FAR);
     }
   }
 
   /** Where the press's gaze ray (in the player's space) meets the ground. */
-  private findGround(): Vector3 | null {
+  private findGround(): Target | null {
     const toWorld = this.player.matrixWorld;
     this.origin.applyMatrix4(toWorld);
     this.direction.transformDirection(toWorld);
@@ -116,7 +130,10 @@ export class PinchTeleportSystem extends createSystem(
         .copy(hit.face.normal)
         .transformDirection(hit.object.matrixWorld);
       if (this.normal.y > MIN_UP) {
-        return hit.point.clone();
+        return {
+          point: hit.point.clone(),
+          inRange: hit.distance <= (this.config.range.value as number),
+        };
       }
       // The first surface the gaze meets decides: a wall in front isn't
       // looked through to the floor behind it.
