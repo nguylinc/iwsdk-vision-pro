@@ -10,7 +10,7 @@ import type { SceneComponentCatalog } from '@iwsdk/scene-composition';
 import { XROrigin } from '@iwsdk/xr-input';
 import type { PointerEventsMap } from '@pmndrs/pointer-events';
 import { Signal, signal } from '@preact/signals-core';
-import { AnyComponent, World as ElicsWorld } from 'elics';
+import { AnyComponent, ComponentRegistry, World as ElicsWorld } from 'elics';
 import { AssetManager, RenderableAssetRegistry } from '../asset/index.js';
 // Environment is driven by components/systems; no world helpers
 // NOTE: import `launchXR` and types directly from submodules — not the
@@ -199,6 +199,12 @@ export class World extends ElicsWorld {
   // RangeError past it), so the fork's default is 10,000.
   constructor(entityCapacity = DEFAULT_ENTITY_CAPACITY) {
     super({ entityCapacity });
+    // A component keeps the type id of the last World that registered it, and
+    // elics then never registers it here, where that id is another component's.
+    for (const component of ComponentRegistry.getAllComponents()) {
+      component.bitmask = null;
+      component.typeId = -1;
+    }
     const originalReleaseFunc = this.entityManager.releaseEntityInstance.bind(
       this.entityManager,
     );

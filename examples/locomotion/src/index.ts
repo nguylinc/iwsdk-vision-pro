@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import { UIKitMLAsset, World } from '@iwsdk/core';
+import { LocomotionSystem, UIKitMLAsset, World } from '@iwsdk/core';
 import projectOptions from 'virtual:iwsdk-project';
 import { ElevatorSystem } from './elevator.js';
 import { LapPanelSystem } from './lap-panel.js';
@@ -18,6 +18,7 @@ World.create(
 ).then((world) => {
   const panel = world.requireSceneObject<UIKitMLAsset>('welcome-panel');
   configureWelcomePanel(world, panel);
+  world.getSystem(LocomotionSystem)!.config.pinchTeleport.value = true;
   world
     .registerSystem(SettingsSystem)
     .registerSystem(ElevatorSystem)

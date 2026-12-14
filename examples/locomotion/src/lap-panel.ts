@@ -7,7 +7,6 @@
 
 import {
   createSystem,
-  LocomotionSystem,
   UIKitMLAsset,
   Vector3,
   VisibilityState,
@@ -31,25 +30,14 @@ export class LapPanelSystem extends createSystem({}) {
   private seated = true;
 
   init() {
-    const start = this.player.quaternion.clone();
     let immersive = false;
     this.cleanupFuncs.push(
       this.world.visibilityState.subscribe((state) => {
-        const now = state !== VisibilityState.NonImmersive;
-        if (now === immersive) return;
-        immersive = now;
-        if (now) {
+        const was = immersive;
+        immersive = state !== VisibilityState.NonImmersive;
+        if (immersive && !was) {
           this.place(SEATED_EYES);
           this.seated = false;
-        } else {
-          // Back to the start, so the next entry isn't wherever this one ended.
-          const locomotion = this.world.getSystem(LocomotionSystem)!;
-          this.player.quaternion.copy(start);
-          locomotion.setPlayerPosition(
-            new Vector3().fromArray(
-              locomotion.config.initialPlayerPosition.value as number[],
-            ),
-          );
         }
       }),
     );

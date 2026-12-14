@@ -9,6 +9,7 @@ import { Locomotor, LocomotorConfig } from '@iwsdk/locomotor';
 import { Types } from '../ecs/component.js';
 import { Entity } from '../ecs/entity.js';
 import { createSystem } from '../ecs/system.js';
+import { VisibilityState } from '../ecs/world.js';
 import { Vector3 } from '../runtime/index.js';
 import { LocomotionEnvironment } from './locomotion-environment.js';
 import {
@@ -60,6 +61,8 @@ export class LocomotionSystem extends createSystem(
     turningSpeed: { type: Types.Float32, default: 180 },
     /** Parabolic ray gravity for teleport guide (negative). */
     rayGravity: { type: Types.Float32, default: -0.4 },
+    /** Look at the ground and pinch to teleport (visionOS). Off by default: a pinch that misses its target would move the player. */
+    pinchTeleport: { type: Types.Boolean, default: false },
     /** Farthest look-and-pinch teleport (visionOS), in meters. */
     pinchTeleportRange: { type: Types.Float32, default: 30 },
     /** Max drop allowed when projecting the player onto walkable surfaces. */
@@ -106,6 +109,7 @@ export class LocomotionSystem extends createSystem(
         this.setPlayerPosition(position);
       }),
     );
+    this.returnToStartOnExit();
     this.inputProvider = new ActionLocomotionInputProvider(this.world);
     this.inputProvider.enableBrowserControls(
       this.config.browserControls.value as BrowserLocomotionControls,
@@ -127,6 +131,12 @@ export class LocomotionSystem extends createSystem(
           this.locomotor.updateConfig({ rayGravity: value });
           if (this.teleportSystem) {
             this.teleportSystem.config.rayGravity.value = value;
+          }
+        }),
+        this.config.pinchTeleport.subscribe((value) => {
+          const pinch = this.world.getSystem(PinchTeleportSystem);
+          if (pinch) {
+            pinch.config.enabled.value = value;
           }
         }),
         this.config.pinchTeleportRange.subscribe((value) => {
@@ -184,6 +194,26 @@ export class LocomotionSystem extends createSystem(
     );
   }
 
+  /** Without this, the next XR session begins wherever the last one ended. */
+  private returnToStartOnExit(): void {
+    const start = this.player.quaternion.clone();
+    let immersive = false;
+    this.cleanupFuncs.push(
+      this.visibilityState.subscribe((state) => {
+        const was = immersive;
+        immersive = state !== VisibilityState.NonImmersive;
+        if (was && !immersive) {
+          this.player.quaternion.copy(start);
+          this.setPlayerPosition(
+            new Vector3().fromArray(
+              this.config.initialPlayerPosition.value as number[],
+            ),
+          );
+        }
+      }),
+    );
+  }
+
   private async initLocomotor(): Promise<void> {
     // Create Locomotor with configuration
     const locomotorConfig: LocomotorConfig = {
@@ -218,6 +248,7 @@ export class LocomotionSystem extends createSystem(
     this.world.registerSystem(PinchTeleportSystem, {
       configData: {
         locomotor: this.locomotor,
+        enabled: this.config.pinchTeleport.value,
         range: this.config.pinchTeleportRange.value,
       },
     });

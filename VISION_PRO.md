@@ -29,7 +29,8 @@ A panel that should be in front of the seat (`examples/locomotion/src/lap-panel.
   person faced on entering, while the head may be turned to the button just pinched, which opened Settings off to the
   side.
 - **Place it again on the reference space's `reset`** (recentering with the Digital Crown).
-- **Put the player back at the start when VR ends**, or the next entry begins wherever the last one stopped.
+- **The player is back at the start when VR ends** (`LocomotionSystem`), or the next entry would begin wherever the
+  last one stopped.
 
 ## What this fork changes
 
@@ -44,7 +45,9 @@ A panel that should be in front of the seat (`examples/locomotion/src/lap-panel.
   `multiviewStereo`, so there it draws each eye in turn. Whether visionOS Safari offers `OCULUS_multiview` at all
   is unchecked). So the files the packages' prebuilds generate (each `src/version.ts`, xr-input's
   `generated-profiles.ts`) are committed. One World per page at a time: elics keeps component data on the
-  component objects, so a second live World stalls the first's level load.
+  component objects, so a second live World stalls the first's level load. One after another is fine: a new World
+  clears the registrations the last one left (`packages/core/src/ecs/world.ts`), which had grabbing and locomotion
+  share type ids with other components on an example opened after another (2026-12-14).
 - **The pinch selects where you look** (`packages/xr-input/src/transient-pointer.ts`): upstream drops select
   events from anything but a left or right hand. `TransientPointerBridge` binds the transient pointer to the hand
   whose thumb and index tips touch, aims that side's ray with it and feeds that side its select edges, so IWSDK's
@@ -53,7 +56,10 @@ A panel that should be in front of the seat (`examples/locomotion/src/lap-panel.
   it pressed. Hands that can't select get no far ray of their own. Each pinch drives its own hand (visionOS adds
   one input per pinch, its `gripSpace` at the pinching fingers), so both hands can hold at once.
 - **Look at the ground and pinch to teleport** (`packages/core/src/locomotion/pinch-teleport.ts`): upstream's teleport
-  needs a thumbstick. It acts only on a pinch whose gaze hit nothing the pointers act on.
+  needs a thumbstick. It acts only on a pinch whose gaze hit nothing the pointers act on, and lands only where a body
+  fits (a red ring under or against furniture). Off unless an example sets `LocomotionSystem`'s `pinchTeleport`, as
+  locomotion's does: in one used from the seat, a pinch that misses its thing would move the player (physics put the
+  user under its table, 2026-12-14).
 - **Grabs work from the seat** (`packages/core/src/grab/grab-system.ts` `isTransientRay`): upstream's one- and
   two-hand grabs refuse rays, so they need a hand at the object. Here they take a ray a visionOS pinch drives: look
   and pinch to move a thing, pinch with both hands and spread them to scale it, as visionOS's own apps do. Quest's

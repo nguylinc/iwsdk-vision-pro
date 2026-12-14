@@ -6,7 +6,13 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { createComponent } from '../../src/ecs/component.js';
+import { createSystem } from '../../src/ecs/system.js';
 import { World } from '../../src/ecs/world.js';
+
+const Padding = createComponent('WorldDestroyPadding', {});
+const Queried = createComponent('WorldDestroyQueried', {});
+const Other = createComponent('WorldDestroyOther', {});
 
 // world.ts -> @iwsdk/xr-input -> cursor-visual.ts touches `document` at module
 // load; provide a minimal canvas stub before importing.
@@ -101,5 +107,23 @@ describe('World.destroy', () => {
     expect(goodCleanup).toHaveBeenCalledTimes(1);
 
     consoleError.mockRestore();
+  });
+
+  it('gives the next World its own registration of every component a system queries', () => {
+    const first = new World();
+    first.registerComponent(Padding);
+    first.registerSystem(
+      class extends createSystem({ q: { required: [Queried] } }) {},
+    );
+    first.destroy();
+
+    const next = new World();
+    next.registerSystem(
+      class extends createSystem({ q: { required: [Queried] } }) {},
+    );
+    next.registerComponent(Other);
+
+    expect(next.hasComponent(Queried)).toBe(true);
+    expect(Queried.typeId).not.toBe(Other.typeId);
   });
 });
