@@ -134,6 +134,39 @@ describe('TransientPointerBridge', () => {
     expect(bridge.isBound('right')).toBe(false);
   });
 
+  it('keeps the gaze ray of the press after the ray moves to the hand', () => {
+    const bridge = new TransientPointerBridge();
+    const hands = { left: undefined, right: hand('right', 0.001) };
+    const source = transient([0, 1.2, 0]);
+    const rays = spaces();
+    const grips = spaces();
+    const session = {
+      inputSources: [hands.right, source],
+    } as unknown as XRSession;
+    const origin = new Vector3();
+    const direction = new Vector3();
+
+    bridge.update(session, frame(), refSpace, rays, grips, hands);
+    bridge.onSelectEvent(event(source), true);
+    bridge.readSelect('right');
+    expect(bridge.readPress('right', origin, direction)).toBeNull();
+    bridge.setPressPoint('right', null);
+
+    grips.right.position.set(0.2, 1.0, -0.3);
+    bridge.update(session, frame(), refSpace, rays, grips, hands);
+    expect(rays.right.position).toEqual(new Vector3(0.2, 1.0, -0.3));
+    expect(bridge.readPress('right', origin, direction)).toEqual({
+      onTarget: false,
+    });
+    expect(origin).toEqual(new Vector3(0, 1.2, 0));
+    expect(direction.distanceTo(new Vector3(0, 0, -1))).toBeLessThan(1e-9);
+
+    bridge.setPressPoint('right', new Vector3(0, 1, -2));
+    expect(bridge.readPress('right', origin, direction)).toEqual({
+      onTarget: true,
+    });
+  });
+
   it('drives both sides with two pinches at once, for a two-hand grab', () => {
     const bridge = new TransientPointerBridge();
     const hands = { left: hand('left', 0.08), right: hand('right', 0.001) };

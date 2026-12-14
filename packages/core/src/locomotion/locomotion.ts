@@ -15,6 +15,7 @@ import {
   ActionLocomotionInputProvider,
   type BrowserLocomotionControls,
 } from './locomotion-input-provider.js';
+import { PinchTeleportSystem } from './pinch-teleport.js';
 import { SlideSystem } from './slide.js';
 import { TeleportSystem } from './teleport.js';
 import { TurnSystem, TurningMethod } from './turn.js';
@@ -206,6 +207,9 @@ export class LocomotionSystem extends createSystem(
         microGestureControlsEnabled: false,
       },
     });
+    this.world.registerSystem(PinchTeleportSystem, {
+      configData: { locomotor: this.locomotor },
+    });
     this.world.registerSystem(SlideSystem, {
       configData: {
         maxSpeed: this.config.slidingSpeed.value,
@@ -312,6 +316,7 @@ export class LocomotionSystem extends createSystem(
     this.world.unregisterSystem(TurnSystem);
     if (this.teleportSystem) {
       this.world.unregisterSystem(TeleportSystem);
+      this.world.unregisterSystem(PinchTeleportSystem);
     }
     if (this.slideSystem) {
       this.world.unregisterSystem(SlideSystem);

@@ -8,15 +8,18 @@
 import { UIKitMLAsset, World } from '@iwsdk/core';
 import projectOptions from 'virtual:iwsdk-project';
 import { ElevatorSystem } from './elevator.js';
+import { LapPanelSystem } from './lap-panel.js';
 import { configureWelcomePanel, SettingsSystem } from './panel.js';
 
 World.create(
   document.getElementById('scene-container') as HTMLDivElement,
   projectOptions,
 ).then((world) => {
-  configureWelcomePanel(
-    world,
-    world.requireSceneObject<UIKitMLAsset>('welcome-panel'),
-  );
-  world.registerSystem(SettingsSystem).registerSystem(ElevatorSystem);
+  const panel = world.requireSceneObject<UIKitMLAsset>('welcome-panel');
+  configureWelcomePanel(world, panel);
+  world
+    .registerSystem(SettingsSystem)
+    .registerSystem(ElevatorSystem)
+    .registerSystem(LapPanelSystem);
+  world.getSystem(LapPanelSystem)!.panel = panel;
 });

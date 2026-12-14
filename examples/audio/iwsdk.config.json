@@ -7,7 +7,7 @@
   "world": {
     "xr": {
       "mode": "vr",
-      "features": { "handTracking": { "required": true } }
+      "features": { "handTracking": true }
     },
     "render": {
       "camera": {
@@ -19,7 +19,7 @@
   },
   "dev": {
     "emulator": {
-      "device": "metaQuest3",
+      "device": "appleVisionPro",
       "activation": "always",
       "injectOnBuild": true
     }

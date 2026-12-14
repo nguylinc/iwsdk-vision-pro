@@ -28,9 +28,10 @@ interface ConfigOptions {
   [key: string]: string;
 }
 
-const SETTINGS_PANEL_DISTANCE = 2.2;
-const SETTINGS_PANEL_EYE_OFFSET = 0.25;
-const FALLBACK_FORWARD_EPSILON = 0.0001;
+// Nearer than the tables around the seat and its bottom edge above theirs, so none hides part of it.
+const SETTINGS_PANEL_DISTANCE = 1.3;
+const SETTINGS_PANEL_EYE_OFFSET = -0.1;
+const SETTINGS_PANEL_SCALE = 0.2;
 const CONFIG_VALUES: Record<string, number> = {
   'no-assist': 0,
   'standard-assist': 0.5,
@@ -64,10 +65,50 @@ export function configureWelcomePanel(world: World, panel: UIKitMLAsset): void {
   const exitButton = panel.requireElementById('exit-button');
   exitButton.addEventListener('click', () => world.exitXR());
 
+  // visionOS has no thumbsticks to turn with or a menu button for settings.
+  const controls = panel.requireElementById('xr-controls');
+  const intro = panel.requireElementById('intro');
+  const turn = (direction: number) => {
+    const degrees = (world.getSystem(LocomotionSystem) as any).config
+      .turningAngle.value as number;
+    world.player.rotateY((direction * degrees * Math.PI) / 180);
+  };
+  panel
+    .requireElementById('turn-left')
+    .addEventListener('click', () => turn(1));
+  panel
+    .requireElementById('turn-right')
+    .addEventListener('click', () => turn(-1));
+  panel
+    .requireElementById('settings-button')
+    .addEventListener('click', () =>
+      world.getSystem(SettingsSystem)?.toggleSettings(),
+    );
+
+  const homeParent = panel.parent;
+  const home = {
+    position: panel.position.clone(),
+    quaternion: panel.quaternion.clone(),
+    scale: panel.scale.clone(),
+  };
   world.visibilityState.subscribe((visibilityState) => {
     const is2D = visibilityState === VisibilityState.NonImmersive;
     xrButton.setProperties({ display: is2D ? 'flex' : 'none' });
     exitButton.setProperties({ display: is2D ? 'none' : 'flex' });
+    controls.setProperties({ display: is2D ? 'none' : 'flex' });
+    // Over the lap (LapPanelSystem) only the controls show, small enough to stay under the settings.
+    intro.setProperties({ display: is2D ? 'flex' : 'none' });
+    // Drawn over the world: a teleport can land beside a counter as high as the knee.
+    panel.document.rootElement.setProperties({
+      depthTest: is2D,
+      renderOrder: is2D ? 0 : 100,
+    });
+    if (is2D) {
+      homeParent?.add(panel);
+      panel.position.copy(home.position);
+      panel.quaternion.copy(home.quaternion);
+      panel.scale.copy(home.scale);
+    }
   });
 }
 
@@ -88,6 +129,17 @@ export class SettingsSystem extends createSystem({
       },
       true,
     );
+    // In XR it waits behind the player until called, then comes up in front.
+    let wasImmersive = false;
+    this.world.visibilityState.subscribe((state) => {
+      const immersive = state !== VisibilityState.NonImmersive;
+      if (immersive && !wasImmersive) {
+        this.queries.settingsPanel.entities.forEach((entity) => {
+          entity.object3D!.visible = false;
+        });
+      }
+      wasImmersive = immersive;
+    });
   }
 
   setupUIInteractions(entity: Entity) {
@@ -202,27 +254,26 @@ export class SettingsSystem extends createSystem({
 
   update() {
     if (this.input.gamepads.left?.getSelectStart()) {
-      this.queries.settingsPanel.entities.forEach((entity) => {
-        if (entity.object3D!.visible) {
-          entity.object3D!.visible = false;
-        } else {
-          entity.object3D!.visible = true;
-          this.placeSettingsPanel(entity);
-        }
-      });
+      this.toggleSettings();
     }
+  }
+
+  toggleSettings() {
+    this.queries.settingsPanel.entities.forEach((entity) => {
+      if (entity.object3D!.visible) {
+        entity.object3D!.visible = false;
+      } else {
+        entity.object3D!.visible = true;
+        this.placeSettingsPanel(entity);
+      }
+    });
   }
 
   private placeSettingsPanel(entity: Entity) {
     this.player.head.getWorldPosition(this.headPosition);
-    this.player.head.getWorldDirection(this.panelForward);
-    this.panelForward.y = 0;
-
-    if (this.panelForward.lengthSq() < FALLBACK_FORWARD_EPSILON) {
-      this.panelForward.set(0, 0, -1);
-    } else {
-      this.panelForward.normalize();
-    }
+    // Ahead of the seat, not of the head, which is turned to the button that was just pinched. A Group's world
+    // direction is its +z: behind it.
+    this.player.getWorldDirection(this.panelForward).negate();
 
     this.panelPosition
       .copy(this.headPosition)
@@ -233,6 +284,7 @@ export class SettingsSystem extends createSystem({
     );
 
     entity.object3D!.position.copy(this.panelPosition);
+    entity.object3D!.scale.setScalar(SETTINGS_PANEL_SCALE);
     entity.object3D!.lookAt(this.headPosition);
   }
 }

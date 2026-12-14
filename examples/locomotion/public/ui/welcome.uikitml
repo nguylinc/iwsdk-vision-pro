@@ -39,6 +39,14 @@
     padding-right: 24px;
   }
 
+  .controls {
+    flex-direction: row;
+    justify-content: space-between;
+    margin-left: 24px;
+    margin-right: 24px;
+    margin-top: 16px;
+  }
+
   .button {
     margin-left: 24px;
     margin-right: 24px;
@@ -48,11 +56,12 @@
 
 </style>
 <Panel class="panel-root">
-  <div class="panel-content">
+  <div id="intro" class="panel-content">
     <div class="heading"> Locomotion </div>
     <Divider></Divider>
     <div class="sub-heading"> Navigate virtual spaces with teleport, slide, snap turn, and jump
-      locomotion modes using the Immersive Web SDK.</div>
+      locomotion modes using the Immersive Web SDK. On Vision Pro, look at the ground and
+      pinch to teleport there.</div>
   </div>
   <Button id="xr-button" class="button">
     <ButtonIcon>
@@ -60,6 +69,24 @@
     </ButtonIcon>
     Enter XR
   </Button>
+  <div id="xr-controls" class="controls" style="display: none">
+    <Button id="turn-left" variant="secondary" icon>
+      <ButtonIcon>
+        <RotateCcw></RotateCcw>
+      </ButtonIcon>
+    </Button>
+    <Button id="settings-button" variant="secondary">
+      <ButtonIcon>
+        <Settings></Settings>
+      </ButtonIcon>
+      Settings
+    </Button>
+    <Button id="turn-right" variant="secondary" icon>
+      <ButtonIcon>
+        <RotateCw></RotateCw>
+      </ButtonIcon>
+    </Button>
+  </div>
   <Button id="exit-button" class="button" style="display: none">
     <ButtonIcon>
       <LogIn></LogIn>

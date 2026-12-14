@@ -10,7 +10,7 @@
   },
   "dev": {
     "emulator": {
-      "device": "metaQuest3",
+      "device": "appleVisionPro",
       "activation": "always",
       "injectOnBuild": true
     }

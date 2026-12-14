@@ -52,6 +52,9 @@ class TransientBinding {
   hasRayPose = false;
   readonly pressPoint = new Vector3();
   hasPressPoint = false;
+  /** The gaze ray when the press point was set, before the ray moved to the hand. */
+  readonly pressRayMatrix = new Matrix4();
+  hasPressRay = false;
   aimReady = false;
   /** Pinched, waiting for this frame's aim point. */
   aiming = false;
@@ -110,6 +113,8 @@ class TransientBinding {
 
 const aimMatrix = new Matrix4();
 const handDelta = new Quaternion();
+const pressTurn = new Quaternion();
+const pressScale = new Vector3();
 
 /**
  * Routes `transient-pointer` input sources (visionOS's gaze and pinch, one per
@@ -151,7 +156,7 @@ export class TransientPointerBridge {
 
   /**
    * Where a side's pinch is aimed (the gaze ray's hit on the frame before it
-   * presses), or null for none. From the next frame that side's ray starts at
+   * presses, in the player's space, as the ray spaces are), or null for none. From the next frame that side's ray starts at
    * the hand and aims through it, and only then does the press go down, so
    * what it grabs sees one continuous ray from the hand.
    */
@@ -164,9 +169,30 @@ export class TransientPointerBridge {
     if (point) {
       binding.pressPoint.copy(point);
     }
+    binding.hasPressRay = binding.hasRayPose;
+    binding.pressRayMatrix.copy(binding.lastRayMatrix);
     binding.aimReady = false;
     binding.aiming = false;
     binding.armed = true;
+  }
+
+  /**
+   * A side's pinch as it was pressed: whether its gaze ray hit something the
+   * pointers act on, and that gaze ray (in the reference space, before the ray
+   * moved to the hand). Null until the side's pinch has its press point.
+   */
+  readPress(
+    side: TransientSide,
+    origin: Vector3,
+    direction: Vector3,
+  ): { onTarget: boolean } | null {
+    const binding = this.bindingFor(side);
+    if (!binding?.armed || !binding.hasPressRay) {
+      return null;
+    }
+    binding.pressRayMatrix.decompose(origin, pressTurn, pressScale);
+    direction.set(0, 0, -1).applyQuaternion(pressTurn);
+    return { onTarget: binding.hasPressPoint };
   }
 
   /** Records a select edge; true when the event was a transient pointer's. */

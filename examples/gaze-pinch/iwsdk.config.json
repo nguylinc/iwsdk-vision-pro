@@ -6,10 +6,7 @@
   "world": {
     "xr": {
       "mode": "vr",
-      "features": {
-        "handTracking": { "required": true },
-        "gazeTracking": true
-      }
+      "features": { "handTracking": true }
     },
     "render": { "camera": { "position": [0, 1.5, 0] } },
     "features": {
@@ -20,12 +17,9 @@
   },
   "dev": {
     "emulator": {
-      "device": "metaVRGlasses",
+      "device": "appleVisionPro",
       "activation": "always",
       "injectOnBuild": true
-    },
-    "targetDevicePreview": {
-      "gazeSimulation": "head"
     }
   }
 }

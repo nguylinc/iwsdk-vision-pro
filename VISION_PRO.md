@@ -21,6 +21,16 @@ Used seated, on a Vision Pro, by someone who can't walk around: the starting cam
 example asks them to touch is within a seated arm's reach (about half a metre) or works from the seat by look and
 pinch; never a step that needs walking up to something, standing, a thumbstick or teleport.
 
+A panel that should be in front of the seat (`examples/locomotion/src/lap-panel.ts`):
+
+- **Place it once from the first tracked head position** (a viewer pose that isn't `emulatedPosition`), as a child of
+  `world.player`: the eyes came up 1.0 to 1.3 m high and up to 11 cm off the origin (headset log, December 2026).
+- **Take straight ahead from the session (the player's own -z), never from the head**: visionOS points it where the
+  person faced on entering, while the head may be turned to the button just pinched, which opened Settings off to the
+  side.
+- **Place it again on the reference space's `reset`** (recentering with the Digital Crown).
+- **Put the player back at the start when VR ends**, or the next entry begins wherever the last one stopped.
+
 ## What this fork changes
 
 - **A World holds 10,000 entities, or `entityCapacity`** (`packages/core/src/ecs/world.ts`): upstream's is elics'
@@ -42,6 +52,8 @@ pinch; never a step that needs walking up to something, standing, a thumbstick o
   press landed, as IWSDK's own gaze pointer does: a distance grab comes to the hand, and a click releases on what
   it pressed. Hands that can't select get no far ray of their own. Each pinch drives its own hand (visionOS adds
   one input per pinch, its `gripSpace` at the pinching fingers), so both hands can hold at once.
+- **Look at the ground and pinch to teleport** (`packages/core/src/locomotion/pinch-teleport.ts`): upstream's teleport
+  needs a thumbstick. It acts only on a pinch whose gaze hit nothing the pointers act on.
 - **Grabs work from the seat** (`packages/core/src/grab/grab-system.ts` `isTransientRay`): upstream's one- and
   two-hand grabs refuse rays, so they need a hand at the object. Here they take a ray a visionOS pinch drives: look
   and pinch to move a thing, pinch with both hands and spread them to scale it, as visionOS's own apps do. Quest's

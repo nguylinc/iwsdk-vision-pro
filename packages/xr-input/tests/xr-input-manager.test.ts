@@ -42,9 +42,8 @@ beforeAll(async () => {
   });
 
   ({ XRInputManager } = await import('../src/xr-input-manager.js'));
-  ({ XRHandVisualAdapter } = await import(
-    '../src/visual/adapter/hand-visual-adapter.js'
-  ));
+  ({ XRHandVisualAdapter } =
+    await import('../src/visual/adapter/hand-visual-adapter.js'));
   ({ InteractorState } = await import('../src/pointer/multi-pointer.js'));
 });
 
@@ -601,6 +600,34 @@ describe('XRInputManager squeeze grabs', () => {
       expect(pointer.getActiveKind()).not.toBe('grab');
     },
   );
+});
+
+describe('XRInputManager transient pinch press', () => {
+  it('gives the bridge the gaze hit in the player space once the player has moved and turned', () => {
+    const manager = createManager();
+    manager.xrOrigin.position.set(-3, 0, 1);
+    manager.xrOrigin.rotation.y = Math.PI / 4;
+    manager.xrOrigin.updateMatrixWorld(true);
+    const hit = new Vector3(-3.2, 0.7, 0.6);
+    const pointer = manager.multiPointers.right;
+    vi.spyOn(pointer, 'getActiveKind').mockReturnValue('ray');
+    vi.spyOn(pointer.getPointer('ray'), 'getIntersection').mockReturnValue({
+      point: hit.clone(),
+      object: new Object3D(),
+    } as any);
+    const bridge = manager.transientPointer;
+    vi.spyOn(bridge, 'needsPressPoint').mockImplementation(
+      (side) => side === 'right',
+    );
+    const setPressPoint = vi.spyOn(bridge, 'setPressPoint');
+
+    (manager as any).recordTransientPress();
+
+    const given = setPressPoint.mock.calls[0][1] as Vector3;
+    const expected = manager.xrOrigin.worldToLocal(hit.clone());
+    expect(given.distanceTo(expected)).toBeLessThan(1e-6);
+    expect(given.distanceTo(hit)).toBeGreaterThan(0.1);
+  });
 });
 
 describe('XRInputManager touch hand visual offset', () => {

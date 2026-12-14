@@ -53,6 +53,7 @@ interface HandSelectState {
 }
 
 const MAX_HAND_SELECT_TRANSITIONS = 4;
+const pressPoint = new Vector3();
 export enum XRInputDeviceType {
   Controller = 'controller',
   Hand = 'hand',
@@ -833,10 +834,12 @@ export class XRInputManager {
         multiPointer.getActiveKind() === 'ray'
           ? multiPointer.getPointer('ray').getIntersection()
           : undefined;
+      // The hit is in world space; the bridge aims the ray in the player's
+      // space, which differs once the player has teleported or turned.
       this.transientPointer.setPressPoint(
         side,
         intersection && !intersection.object.isVoidObject
-          ? intersection.point
+          ? this.xrOrigin.worldToLocal(pressPoint.copy(intersection.point))
           : null,
       );
     }
