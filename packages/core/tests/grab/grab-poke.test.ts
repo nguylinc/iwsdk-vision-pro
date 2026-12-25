@@ -40,6 +40,7 @@ import {
   MeshBasicMaterial,
   Object3D,
   PerspectiveCamera,
+  Quaternion,
   Scene,
   Vector3,
 } from '../../src/runtime/three.js';
@@ -208,6 +209,52 @@ describe('GrabSystem handles and pokes', () => {
     touch.move(world.scene, { timeStamp: 0 });
     expect(handle.inputState.size).toBe(0);
     expect(drawerPresses).toEqual(['touch on keycard']);
+  });
+
+  it('scales a far TwoHandsGrabbable as a whole, within its limits, when both pinches hit one point', () => {
+    const world = createGrabWorld();
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    mesh.position.set(0, 1, -2);
+    (mesh as any).setPointerCapture = () => {};
+    (mesh as any).releasePointerCapture = () => {};
+    const entity = world.createTransformEntity(mesh);
+    entity.addComponent(TwoHandsGrabbable, {
+      scale: true,
+      scaleMin: [0.5, 0.5, 0.5],
+      scaleMax: [3, 3, 3],
+    });
+    world.scene.updateMatrixWorld(true);
+    const handle = Handle.data.instance[entity.index] as HandleStore<unknown>;
+    const send = (
+      type: 'onPointerDown' | 'onPointerMove',
+      pointerId: number,
+      handX: number,
+    ) =>
+      handle.handlers[type]({
+        type: type.slice(2).toLowerCase(),
+        details: { type: 'ray' },
+        intersection: { details: { type: 'ray' } },
+        object: mesh,
+        point: new Vector3(0, 1, -1.5),
+        pointerId,
+        pointerPosition: new Vector3(handX, 1, -0.4),
+        pointerQuaternion: new Quaternion(),
+        stopPropagation: () => {},
+        timeStamp: 0,
+      } as any);
+    const spreadTo = (halfGap: number) => {
+      send('onPointerMove', 1, -halfGap);
+      send('onPointerMove', 2, halfGap);
+      handle.update(1 / 60);
+      return mesh.scale.toArray().map((s) => +s.toFixed(4));
+    };
+    send('onPointerDown', 1, -0.1);
+    send('onPointerDown', 2, 0.1);
+    handle.update(1 / 60);
+
+    expect(spreadTo(0.2)).toEqual([2, 2, 2]);
+    expect(spreadTo(0.6)).toEqual([3, 3, 3]);
+    expect(spreadTo(0.02)).toEqual([0.5, 0.5, 0.5]);
   });
 });
 
