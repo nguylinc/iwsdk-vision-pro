@@ -8,9 +8,11 @@
       "@iwsdk/cli",
       "@iwsdk/core",
       "@iwsdk/create",
+      "@iwsdk/dev-runtime",
       "@iwsdk/locomotor",
       "@iwsdk/reference",
       "@iwsdk/reference-assets",
+      "@iwsdk/runtime-node",
       "@iwsdk/scene-composition",
       "@iwsdk/vite-plugin-dev",
       "@iwsdk/xr-input"
@@ -20,5 +22,5 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": []
+  "ignore": ["@iwsdk/dev"]
 }

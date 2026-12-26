@@ -6,9 +6,14 @@
  */
 
 import { parseIntegerOption, safeJsonParse } from '../argv.js';
-import { createRawOutput, createSuccess } from '../cli-results.js';
+import {
+  createRawOutput,
+  createSuccess,
+  withExitCode,
+} from '../cli-results.js';
 import type {
   CliOptions,
+  CliExitOutput,
   CliRawOutput,
   CliSuccess,
   ResolvedCliIo,
@@ -16,6 +21,7 @@ import type {
 import {
   getDefaultRuntimeCommandTimeoutMs,
   isRuntimeBrowserCommandReady,
+  usesRuntimeHeartbeatTimeout,
   RUNTIME_OPERATIONS,
   getRuntimeOperationByCliPath,
   resolveRuntimeOperationRequest,
@@ -60,6 +66,9 @@ const DIRECT_OPTION_ALIASES: Record<
   browser_set_muted: {
     muted: { parameter: 'muted', type: 'boolean' },
   },
+  browser_reload_page: {
+    boot: { parameter: 'boot', type: 'string' },
+  },
   browser_filmstrip: {
     count: { parameter: 'count', type: 'number' },
     every: { parameter: 'every', type: 'number' },
@@ -81,7 +90,7 @@ function parseDirectValue(
     if (value === true || value === 'true') {
       return true;
     }
-    if (value === 'false') {
+    if (value === false || value === 'false') {
       return false;
     }
     throw new Error(`--${option} must be true or false`);
@@ -206,7 +215,7 @@ export async function handleRuntimeOperation(
   action: string | undefined,
   options: CliOptions,
   io: ResolvedCliIo,
-): Promise<CliSuccess<unknown> | CliRawOutput> {
+): Promise<CliSuccess<unknown> | CliRawOutput | CliExitOutput> {
   const operation = action
     ? getRuntimeOperationByCliPath(domain, action)
     : undefined;
@@ -233,7 +242,7 @@ async function runRuntimeOperation(
   options: CliOptions,
   io: ResolvedCliIo,
   telemetry: RuntimeOperationTelemetry,
-): Promise<CliSuccess<unknown> | CliRawOutput> {
+): Promise<CliSuccess<unknown> | CliRawOutput | CliExitOutput> {
   let command: ReturnType<typeof resolveRuntimeOperationRequest>;
   let timeoutMs: number;
   try {
@@ -261,29 +270,65 @@ async function runRuntimeOperation(
     throw new Error(formatMissingRuntimeMessage(workspaceRoot));
   }
   telemetry.attachSession(session);
+  return sendRuntimeOperation(
+    operation,
+    command,
+    options,
+    session,
+    workspaceRoot,
+    timeoutMs,
+    telemetry,
+  );
+}
 
+/**
+ * Sends one runtime operation to `session` and shapes its answer (screenshots to files, the browser status of
+ * `xr status`, the reload's not-ready exit). Shared by the full profile and the node-agent session model.
+ */
+export async function sendRuntimeOperation(
+  operation: RuntimeOperationDefinition,
+  command: ReturnType<typeof resolveRuntimeOperationRequest>,
+  options: CliOptions,
+  session: RuntimeSession,
+  workspaceRoot: string,
+  timeoutMs: number,
+  telemetry?: RuntimeOperationTelemetry,
+  send: typeof sendRuntimeCommand = sendRuntimeCommand,
+): Promise<CliSuccess<unknown> | CliRawOutput | CliExitOutput> {
   const sendOptions = {
     port: session.port,
     method: operation.wsMethod,
     params: command.params,
     target: command.target,
-    timeoutMs,
+    // Without --timeout, a reload on agent time is timed by the server's progress heartbeat, not a fixed budget.
+    timeoutMs:
+      options.timeout == null &&
+      usesRuntimeHeartbeatTimeout(operation.wsMethod, session)
+        ? undefined
+        : timeoutMs,
     runtimeSession: session,
   };
   let rawResult;
   try {
-    rawResult = await sendRuntimeCommand(sendOptions);
+    rawResult = await send(sendOptions);
   } catch (error) {
-    telemetry.fail(getRuntimeFailureReason(error));
+    telemetry?.fail(getRuntimeFailureReason(error));
     if (
       operation.mcpName === 'xr_accept_session' &&
-      error instanceof RuntimeCommandExecutionError
+      error instanceof RuntimeCommandExecutionError &&
+      // Not when no page could take the command (unavailable, stale or reloading): that is no configuration problem.
+      !['target_unavailable', 'stale_browser_tab', 'target_not_ready'].includes(
+        String(error.details?.code ?? ''),
+      ) &&
+      // Nor for agent-time refusals (clock_busy during an advance).
+      !String(error.details?.code ?? '').startsWith('clock_')
     ) {
-      error.message = `${error.message} Configure world.xr.offer as "once" or "always" before running iwsdk xr enter.`;
+      const message = error.message.trim();
+      error.message = `${message}${/[.!?]$/u.test(message) ? '' : '.'} If the app offered a session that has since ended (an Exit button), iwsdk browser reload loads the page again and it offers a new one. Otherwise configure world.xr.offer as "once" or "always" before running iwsdk xr enter.`;
     }
     throw error;
   }
-  telemetry.succeed();
+  telemetry?.succeed();
 
   // Managed browser status would misdescribe a headset's session.
   let result: unknown =
@@ -302,23 +347,21 @@ async function runRuntimeOperation(
     operation.mcpName === 'scene_render_file' ||
     operation.mcpName === 'asset_render_preview' ||
     operation.mcpName === 'ui_render_preview';
-  const hasExplicitScreenshotPath = typeof options.outputFile === 'string';
   if (options.outputFile === true) {
     throw new Error('--output-file requires a path');
   }
 
-  // An explicit output path is an instruction to persist the PNG. Honor it
-  // even when --raw is also present, instead of silently printing base64 and
-  if (
-    isScreenshotOperation &&
-    isScreenshotResult(result) &&
-    (hasExplicitScreenshotPath || !options.raw)
-  ) {
+  // Screenshots are always written to a file (an explicit --output-file, else a temporary one): --raw prints the
+  // metadata with screenshotPath, like every other command's payload, never base64.
+  if (isScreenshotOperation && isScreenshotResult(result)) {
     const screenshotPath = await saveScreenshot(
       result,
       typeof options.outputFile === 'string' ? options.outputFile : undefined,
     );
     const { imageData: _imageData, ...metadata } = result;
+    if (options.raw) {
+      return createRawOutput({ ...metadata, screenshotPath });
+    }
     return createSuccess({
       workspaceRoot,
       operation: operation.id,
@@ -327,13 +370,23 @@ async function runRuntimeOperation(
     });
   }
 
-  if (options.raw) {
-    return createRawOutput(result);
+  // Agent time: a reload whose page isn't ready exits 2, as `dev up` does (its startup report says why).
+  const notReady =
+    operation.mcpName === 'browser_reload_page' &&
+    (result as { clock?: { exit?: unknown } } | null)?.clock?.exit === 2;
+  // A check that found a problem fails a script or CI job that runs it. The report is still the answer.
+  const checkFailed =
+    operation.mcpName === 'ecs_check_reload' &&
+    (result as { clean?: unknown } | null)?.clean === false;
+  const output = options.raw
+    ? createRawOutput(result)
+    : createSuccess({
+        workspaceRoot,
+        operation: operation.id,
+        result,
+      });
+  if (notReady) {
+    return withExitCode(output, 2);
   }
-
-  return createSuccess({
-    workspaceRoot,
-    operation: operation.id,
-    result,
-  });
+  return checkFailed ? withExitCode(output, 1) : output;
 }

@@ -19,10 +19,17 @@ export type CliFailure = {
   };
 };
 
+/** Output written as usual, then the CLI exits with `exitCode` (clock advance, agent-time dev up). */
+export type CliExitOutput = {
+  __exitCode: number;
+  output: CliSuccess<unknown> | CliRawOutput | CliFailure;
+};
+
 export type CliCommandResult =
   | CliSuccess<unknown>
   | CliFailure
   | CliRawOutput
+  | CliExitOutput
   | number
   | null
   | undefined;
@@ -36,10 +43,17 @@ export interface CliIo {
   stdout?: NodeJS.WritableStream;
   stderr?: NodeJS.WritableStream;
   cwd?: string;
+  /** The command hints tell an agent to type (default `npx @iwsdk/cli`). */
+  bin?: string;
+  /** `node-agent`: a front end that runs only the Node runtime on agent time (hints and help say only that). */
+  profile?: 'full' | 'node-agent';
+  /** node-agent: the front end's notes (retired forms, ignored flags), added to the answer's `notes`. */
+  notes?: string[];
 }
 
 export interface ResolvedCliIo {
   stdout: NodeJS.WritableStream;
   stderr: NodeJS.WritableStream;
   cwd: string;
+  notes?: string[];
 }

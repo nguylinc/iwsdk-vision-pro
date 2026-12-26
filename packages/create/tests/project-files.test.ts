@@ -121,18 +121,50 @@ describe('common starter project files', () => {
     const viteConfig = textFile(outputs[0], 'vite.config.ts');
     expect(viteConfig).toContain("include: [\n      'three',");
     expect(viteConfig.match(/^[ \t]*'three',$/gmu)).toHaveLength(2);
-    expect(textFile(outputs[0], 'src/assets.ts')).toContain(
-      'VITE_IWSDK_EXAMPLE_ASSET_BASE_URL',
-    );
-    expect(textFile(outputs[0], 'src/assets.ts')).toContain(
-      'https://cdn.jsdelivr.net/npm/@iwsdk/example-assets@0.4.2/assets',
-    );
+    for (const output of outputs) {
+      expect(textFile(output, 'src/assets.ts')).not.toMatch(/https?:/u);
+    }
     expect(textFile(outputs[0], 'src/assets.ts')).toContain(
       'import.meta.env.BASE_URL',
     );
     expect(textFile(outputs[0], 'src/assets.ts')).not.toContain(
       "url: '/iwsdk-assets/",
     );
+  });
+
+  it('has the robot model in every new starter, and --no-local-assets loads it from the CDN', async () => {
+    for (const language of ['ts', 'js'] as const) {
+      for (const target of ['vr', 'ar', 'browser'] as const) {
+        for (const localAssets of [undefined, true, false]) {
+          const files = await buildStarterProjectFiles({
+            appName: 'robot-app',
+            configuration: {
+              ...getRecommendedConfiguration(target),
+              ...(localAssets === undefined ? {} : { localAssets }),
+            },
+            language,
+            packageSource: npmSource,
+          });
+          const assets = textFile(files, `src/assets.${language}`);
+          const models = files
+            .map((file) => file.path)
+            .filter((file) => file.startsWith('public/models/'));
+          if (localAssets === false) {
+            expect(models).toEqual([]);
+            expect(assets).toContain(
+              "url: 'https://cdn.jsdelivr.net/npm/@iwsdk/example-assets@0.4.2/assets/robot/robot.gltf'",
+            );
+          } else {
+            expect(models.sort()).toEqual([
+              'public/models/LICENSE',
+              'public/models/robot.glb',
+            ]);
+            expect(assets).toContain("publicAssetUrl('models/robot.glb')");
+            expect(assets).not.toMatch(/https?:/u);
+          }
+        }
+      }
+    }
   });
 
   it('demonstrates the bundled Horizon kit and Lucide icons without network fonts', async () => {
@@ -641,8 +673,9 @@ describe('common starter project files', () => {
     ]) {
       const uiSkill = textFile(files, skillPath);
       expect(uiSkill).toContain(
-        `npx @iwsdk/cli ecs find --input-json '{"namePattern":"^Welcome Panel$"}'`,
+        `npx @iwsdk/cli ui inspect --input-json '{"panel":"hud-panel","selector":"#Btn_Action"}'`,
       );
+      expect(uiSkill).toContain('npx @iwsdk/cli ui placement');
       expect(uiSkill).toContain('npx @iwsdk/cli ui inspect');
       expect(uiSkill).not.toContain(`"withComponents":["PanelDocument"]`);
     }
@@ -740,6 +773,46 @@ describe('common starter project files', () => {
     expect(
       textFile(files, '.claude/skills/iwsdk-pwa-packaging/SKILL.md'),
     ).toContain('iwsdk-metavr-native');
+  });
+
+  it('teaches agent time and routes agent-time sessions to it', async () => {
+    const files = await buildStarterProjectFiles({
+      appName: 'agent-time-app',
+      configuration: getRecommendedConfiguration('vr'),
+      language: 'ts',
+      packageSource: npmSource,
+      templateRoot: TEMPLATE_ROOT,
+    });
+    const skill = textFile(files, '.claude/skills/iwsdk-agent-time/SKILL.md');
+    expect(textFile(files, '.agents/skills/iwsdk-agent-time/SKILL.md')).toBe(
+      skill,
+    );
+    const prose = skill.replace(/\s+/gu, ' ');
+    for (const guidance of [
+      'dev up --ai-mode agent --runtime node --clock agent --raw',
+      '--until "quiet for 500ms"',
+      '--until error',
+      'browser reload',
+      'clock_runtime_lost',
+      'npx @iwsdk/cli clock --help',
+      '`--help-all` is the reference',
+      'clock_owns_time',
+      '`runtime_unavailable`',
+    ]) {
+      expect(prose).toContain(guidance);
+    }
+    const agents = textFile(files, 'AGENTS.md');
+    expect(agents).toContain('`iwsdk-agent-time`');
+    expect(agents).toContain('--clock agent');
+    expect(
+      textFile(files, '.claude/skills/iwsdk-dev/references/iterate.md'),
+    ).toContain('`iwsdk-agent-time`');
+    expect(textFile(files, '.claude/skills/iwsdk-debug/SKILL.md')).toContain(
+      'clock_owns_time',
+    );
+    expect(textFile(files, '.claude/settings.json')).toContain(
+      'Skill(iwsdk-agent-time)',
+    );
   });
 
   it('teaches Meta VR Glasses testing and routes agents to it', async () => {

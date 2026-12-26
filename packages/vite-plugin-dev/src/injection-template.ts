@@ -18,6 +18,7 @@ import {
   metaVRGlasses,
   oculusQuest1,
 } from 'iwer';
+import { exposePageDispatch } from './mcp/page-dispatch.js';
 import {
   connectFrameworkTargetResolver,
   initMCPBridge,
@@ -253,7 +254,14 @@ function initDevRuntime(config: ProcessedDevOptions): void {
     const finalDeviceConfig = targetPreviewActive
       ? META_VR_GLASSES_WITH_GAZE
       : deviceConfig || metaQuest3;
-    const xrDevice = new XRDevice(finalDeviceConfig);
+    // Agent time: the emulator's 30 s auto-release would fire on app time between an agent's commands (iwer 2.11;
+    // older iwer ignores the option).
+    const xrDevice = new XRDevice(
+      finalDeviceConfig,
+      (window as { __IWSDK_AGENT_TIME?: boolean }).__IWSDK_AGENT_TIME === true
+        ? ({ releaseTimeoutMs: null } as never)
+        : undefined,
+    );
     (window as any).IWER_DEVICE = xrDevice;
 
     // Managed sessions can render on demand: keep drawn frames on the
@@ -381,7 +389,10 @@ function initDevRuntime(config: ProcessedDevOptions): void {
     // IWER gaze device, so publish that richer control surface instead of the
     // device-less headset bridge used by ordinary native sessions.
     const pairedTargetPreview = targetPreviewActive && hasHeadsetPairing;
-    if (
+    if (window.__IWSDK_NODE_RUNTIME === true) {
+      // The Node runtime calls the page's dispatcher over IPC: no bridge socket, no tab identity.
+      exposePageDispatch(xrDevice);
+    } else if (
       config.workspace &&
       (isManagedTab || nativeOverrideRequested || pairedTargetPreview)
     ) {

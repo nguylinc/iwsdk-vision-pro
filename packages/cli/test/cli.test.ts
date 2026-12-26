@@ -225,6 +225,34 @@ async function runCli(
   });
 }
 
+/** runCli from the built library as a Node-only front end (`@iwsdk/dev`) calls it. */
+async function runAgentCli(
+  args: string[],
+  cwd: string,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const library = new URL('../dist/index.js', import.meta.url).href;
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        `const { runCli } = await import(${JSON.stringify(library)}); process.exitCode = await runCli(process.argv.slice(1), { bin: 'npx @iwsdk/dev', profile: 'node-agent' });`,
+        ...args,
+      ],
+      { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk.toString()));
+    child.stderr.on('data', (chunk) => (stderr += chunk.toString()));
+    child.on('error', reject);
+    child.on('close', (exitCode) =>
+      resolve({ exitCode: exitCode ?? 1, stdout, stderr }),
+    );
+  });
+}
+
 async function waitForSessionFile(
   sessionFile: string,
   timeoutMs = 5000,
@@ -262,6 +290,8 @@ async function startRuntimeFixture(
     aiTools?: AiTool[];
     relaunchFirstScreenshot?: boolean;
     runtimeErrorMethod?: string;
+    /** A Node session on agent time, ready (what the node-agent profile attaches to). */
+    agentClock?: boolean;
   } = {},
 ) {
   const aiTools = options.aiTools ?? ['claude', 'cursor'];
@@ -294,57 +324,59 @@ async function startRuntimeFixture(
         result:
           request.method === 'get_session_status'
             ? { sessionMode: 'immersive-vr', running: true }
-            : request.method === 'screenshot' &&
-                options.relaunchFirstScreenshot &&
-                screenshotRequestCount === 1
-              ? {
-                  status: 'browser_relaunched',
-                  message: 'Browser was relaunched; retry the request.',
-                }
-              : request.method === 'browser_interact'
+            : request.method === 'ecs_check_reload'
+              ? { verdict: 'not clean', clean: false, systems: [] }
+              : request.method === 'screenshot' &&
+                  options.relaunchFirstScreenshot &&
+                  screenshotRequestCount === 1
                 ? {
-                    application: {
-                      generation: 1,
-                      id: 'tab-1',
-                      url: `http://localhost:${port}/`,
-                    },
-                    completed: [],
-                    failure: {
-                      action: 'click',
-                      index: 0,
-                      message: 'element detached',
-                      recovery: 'Capture a fresh browser_snapshot and retry.',
-                      retryable: true,
-                      screenshot: {
-                        imageData: ONE_BY_ONE_PNG_BASE64,
-                        mimeType: 'image/png',
-                      },
-                      snapshot: null,
-                    },
-                    success: false,
+                    status: 'browser_relaunched',
+                    message: 'Browser was relaunched; retry the request.',
                   }
-                : request.method === 'browser_filmstrip'
+                : request.method === 'browser_interact'
                   ? {
-                      // Echo the params next to the image so alias tests can
-                      // check them after the image is written to disk.
-                      imageData: ONE_BY_ONE_PNG_BASE64,
-                      mimeType: 'image/png',
-                      method: request.method,
-                      params: request.params ?? {},
+                      application: {
+                        generation: 1,
+                        id: 'tab-1',
+                        url: `http://localhost:${port}/`,
+                      },
+                      completed: [],
+                      failure: {
+                        action: 'click',
+                        index: 0,
+                        message: 'element detached',
+                        recovery: 'Capture a fresh browser_snapshot and retry.',
+                        retryable: true,
+                        screenshot: {
+                          imageData: ONE_BY_ONE_PNG_BASE64,
+                          mimeType: 'image/png',
+                        },
+                        snapshot: null,
+                      },
+                      success: false,
                     }
-                  : request.method === 'screenshot' ||
-                      request.method === 'scene_screenshot' ||
-                      request.method === 'asset_render_preview' ||
-                      request.method === 'ui_render_preview'
+                  : request.method === 'browser_filmstrip'
                     ? {
+                        // Echo the params next to the image so alias tests can
+                        // check them after the image is written to disk.
                         imageData: ONE_BY_ONE_PNG_BASE64,
                         mimeType: 'image/png',
-                      }
-                    : {
-                        ok: true,
                         method: request.method,
                         params: request.params ?? {},
-                      },
+                      }
+                    : request.method === 'screenshot' ||
+                        request.method === 'scene_screenshot' ||
+                        request.method === 'asset_render_preview' ||
+                        request.method === 'ui_render_preview'
+                      ? {
+                          imageData: ONE_BY_ONE_PNG_BASE64,
+                          mimeType: 'image/png',
+                        }
+                      : {
+                          ok: true,
+                          method: request.method,
+                          params: request.params ?? {},
+                        },
         _tabId: 'tab-1',
         _tabGeneration: 1,
       };
@@ -368,6 +400,9 @@ async function startRuntimeFixture(
       lastTransitionAt: new Date().toISOString(),
       lastBridgeConnectedAt: new Date().toISOString(),
       lastCommandReadyAt: new Date().toISOString(),
+      ...(options.agentClock
+        ? { clock: { mode: 'agent' as const, state: 'ready' as const } }
+        : {}),
     },
   });
 
@@ -410,6 +445,12 @@ function buildManagedRuntimeScript(
     probeWritesSession?: boolean;
     startupMarkerPath?: string;
     workspaceOnly?: boolean;
+    /** session.browser.clock: `initial` from the start, `final` (when set) after `finalDelayMs`. */
+    clock?: {
+      initial: Record<string, unknown>;
+      final?: Record<string, unknown>;
+      finalDelayMs?: number;
+    };
   } = {},
 ): string {
   const includeLifecycle = options.includeLifecycle ?? false;
@@ -481,6 +522,9 @@ if (environmentCapturePath) {
       open: process.env.IWSDK_DEV_OPEN,
       screenshotHeight: process.env.IWSDK_DEV_SCREENSHOT_HEIGHT,
       screenshotWidth: process.env.IWSDK_DEV_SCREENSHOT_WIDTH,
+      clock: process.env.IWSDK_DEV_CLOCK,
+      boot: process.env.IWSDK_DEV_BOOT,
+      seed: process.env.IWSDK_DEV_SEED,
     }) + '\\n',
     'utf8',
   );
@@ -490,8 +534,10 @@ const server = http.createServer((_, res) => res.end('ok'));
 const wss = new WebSocketServer({ server });
 let currentPort = 0;
 let currentBrowser = ${initialBrowser};
+let currentClock = ${JSON.stringify(options.clock?.initial ?? null)};
 
-async function writeSession(port, browser) {
+async function writeSession(port, browserState) {
+  const browser = currentClock ? { ...browserState, clock: currentClock } : browserState;
   const now = new Date().toISOString();
   const session = {
     schemaVersion: ${IWSDK_RUNTIME_STATE_SCHEMA_VERSION},
@@ -586,6 +632,14 @@ server.listen(0, '127.0.0.1', async () => {
   currentPort = port;
   await writeSession(port, currentBrowser);
   ${
+    options.clock?.final
+      ? `setTimeout(() => {
+  currentClock = ${JSON.stringify(options.clock.final)};
+  void writeSession(port, currentBrowser);
+}, ${options.clock.finalDelayMs ?? 300});`
+      : ''
+  }
+  ${
     finalBrowser
       ? `setTimeout(() => {
   currentBrowser = ${finalBrowser};
@@ -662,7 +716,7 @@ describe('runtime commands and project resolution', () => {
       );
       expect(sceneScreenshot.exitCode).toBe(0);
       const parsedSceneScreenshot = JSON.parse(sceneScreenshot.stdout);
-      expect(parsedSceneScreenshot.data.screenshotPath).toBe(
+      expect(parsedSceneScreenshot.screenshotPath).toBe(
         requestedSceneScreenshot,
       );
       expect(existsSync(requestedSceneScreenshot)).toBe(true);
@@ -889,8 +943,11 @@ describe('runtime introspection and raw output', () => {
     const parsed = JSON.parse(inspect.stdout);
     expect(parsed.data.tool.mcpName).toBe('xr_look_at');
     expect(parsed.data.tool.cliPath).toBe('xr look-at');
-    expect(parsed.data.tool.inputSchema.required).toContain('device');
-    expect(parsed.data.tool.inputSchema.required).toContain('target');
+    // device defaults to headset (bench N6).
+    expect(parsed.data.tool.inputSchema.required).toEqual(['target']);
+    expect(parsed.data.tool.inputSchema.properties.device.default).toBe(
+      'headset',
+    );
   });
 
   test('prints schema-backed help for runtime commands', async () => {
@@ -921,7 +978,9 @@ describe('runtime introspection and raw output', () => {
     const xrHelp = await runCli(['xr', 'look-at', '--help'], appA);
     expect(xrHelp.exitCode).toBe(0);
     expect(xrHelp.stdout).toContain('Usage: iwsdk xr look-at');
-    expect(xrHelp.stdout).toContain('device (required) [enum]');
+    expect(xrHelp.stdout).toContain(
+      'device [enum] - The device to orient (default headset)',
+    );
     expect(xrHelp.stdout).toContain('controller-right');
     expect(xrHelp.stdout).toContain('Example:');
     expect(xrHelp.stdout).toContain('--input-json');
@@ -1127,10 +1186,64 @@ describe('runtime introspection and raw output', () => {
       );
       expect(screenshot.exitCode).toBe(0);
       const parsedScreenshot = JSON.parse(screenshot.stdout);
+      // Like every --raw payload: the result itself, the image written to a file, never base64.
       expect(parsedScreenshot.mimeType).toBe('image/png');
-      expect(typeof parsedScreenshot.imageData).toBe('string');
-      expect(parsedScreenshot.imageData.length).toBeGreaterThan(0);
+      expect(parsedScreenshot.imageData).toBeUndefined();
+      expect(existsSync(parsedScreenshot.screenshotPath)).toBe(true);
       expect(parsedScreenshot.ok).toBeUndefined();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  test('ecs check-reload exits with 1 when a system is not clean, and prints the report', async () => {
+    const runtime = await startRuntimeFixture(appA);
+    try {
+      for (const raw of [[], ['--raw']]) {
+        const check = await runCli(['ecs', 'check-reload', ...raw], appA);
+        expect(check.exitCode).toBe(1);
+        const answer = JSON.parse(check.stdout);
+        expect(raw.length ? answer : answer.data.result).toMatchObject({
+          clean: false,
+        });
+      }
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  test('the node-agent profile prints one shape: {ok,summary,data,session} with the payload, failures on stdout too', async () => {
+    const runtime = await startRuntimeFixture(appA, { agentClock: true });
+    await writeFile(path.join(appA, 'iwsdk.config.json'), '{}\n');
+    try {
+      const cwd = path.join(appA, 'src');
+      const plain = await runAgentCli(['xr', 'status'], cwd);
+      const raw = await runAgentCli(['xr', 'status', '--raw'], cwd);
+      for (const answer of [plain, raw]) {
+        expect(answer.exitCode).toBe(0);
+        const parsed = JSON.parse(answer.stdout);
+        expect(parsed.ok).toBe(true);
+        // The payload itself, not {workspaceRoot, operation, result}.
+        expect(parsed.data.running).toBe(true);
+        expect(parsed.data.result).toBeUndefined();
+        expect(parsed.summary).toMatch(/^xr status: /);
+        expect(parsed.session).toMatchObject({ run: null, page: null });
+      }
+      const screenshot = JSON.parse(
+        (await runAgentCli(['browser', 'screenshot'], cwd)).stdout,
+      );
+      expect(screenshot.ok).toBe(true);
+      expect(existsSync(screenshot.data.screenshotPath)).toBe(true);
+      const failure = await runAgentCli(
+        ['xr', 'status', '--bogus-flag', '1'],
+        cwd,
+      );
+      expect(failure.exitCode).toBe(1);
+      expect(failure.stderr).toBe('');
+      const parsedFailure = JSON.parse(failure.stdout);
+      expect(parsedFailure.ok).toBe(false);
+      expect(typeof parsedFailure.error.code).toBe('string');
+      expect(typeof parsedFailure.error.message).toBe('string');
     } finally {
       await runtime.close();
     }
@@ -2091,7 +2204,7 @@ setInterval(() => {}, 1000);
     }
   });
 
-  test('keeps the server running when managed browser launch fails', async () => {
+  test('keeps the server running when managed browser launch fails, and exits non-zero', async () => {
     const fixtureScript = path.join(appA, 'dev-browser-fail.mjs');
     await writeFile(
       fixtureScript,
@@ -2115,7 +2228,8 @@ setInterval(() => {}, 1000);
     });
 
     const up = await runCli(['dev', 'up', '--timeout', '5000'], appA);
-    expect(up.exitCode).toBe(0);
+    // The same report, with the exit of a runtime that cannot run here; the dev server keeps running.
+    expect(up.exitCode).toBe(1);
     const parsedUp = JSON.parse(up.stdout);
     expect(parsedUp.data.session.browser.status).toBe('launch_failed');
     expect(parsedUp.data.session.browser.lastError.message).toContain(
@@ -2220,4 +2334,194 @@ setInterval(() => {}, 1000);
       await lease.release();
     }
   }, 5000);
+});
+
+describe('dev up on agent time', () => {
+  const startupReport = {
+    ready: true,
+    page: 1,
+    advance: 0,
+    bootReloads: 0,
+    stop: { reason: 'condition', page: 1, frame: 31 },
+    capture: { files: ['/tmp/run-1/p1/f000031.png'] },
+    errors: [],
+    file: '/tmp/run-1/p1/advance-0.json',
+  };
+
+  async function useClockRuntime(
+    name: string,
+    clock: Parameters<typeof buildManagedRuntimeScript>[1]['clock'],
+  ) {
+    const environmentCapturePath = path.join(appA, `${name}-env.json`);
+    await writeFile(
+      path.join(appA, `${name}.mjs`),
+      buildManagedRuntimeScript(name, {
+        clock,
+        environmentCapturePath,
+        finalBrowserDelayMs: 25,
+      }),
+      'utf8',
+    );
+    await createAppFixture(appA, {
+      scripts: { 'dev:runtime': `node ${name}.mjs` },
+    });
+    return environmentCapturePath;
+  }
+
+  test('waits for the boot, prints clockMode and the startup report with --raw, and passes the flags on', async () => {
+    const environmentCapturePath = await useClockRuntime('clock-ready', {
+      initial: { mode: 'agent', state: 'booting' },
+      final: { mode: 'agent', state: 'ready', startup: startupReport },
+      finalDelayMs: 1200,
+    });
+    const startedAt = Date.now();
+    const up = await runCli(
+      [
+        'dev',
+        'up',
+        '--ai-mode',
+        'agent',
+        '--runtime',
+        'node',
+        '--clock',
+        'agent',
+        '--boot',
+        'none',
+        '--seed',
+        '7',
+        '--raw',
+      ],
+      appA,
+    );
+    expect(up.exitCode, up.stderr).toBe(0);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1000);
+    const result = JSON.parse(up.stdout);
+    expect(result).not.toHaveProperty('ok');
+    expect(result).toMatchObject({
+      action: 'started',
+      url: expect.stringMatching(/^http:\/\/localhost:\d+$/),
+      clockMode: 'agent',
+      clock: startupReport,
+      session: { browser: { clock: { state: 'ready' } } },
+    });
+    expect(JSON.parse(await readFile(environmentCapturePath, 'utf8'))).toEqual({
+      aiMode: 'agent',
+      headless: 'true',
+      open: 'true',
+      clock: 'agent',
+      boot: 'none',
+      seed: '7',
+    });
+
+    const down = await runCli(['dev', 'down'], appA);
+    expect(down.exitCode, down.stderr).toBe(0);
+  });
+
+  test('exits 2 when the app is not ready and leaves the session up', async () => {
+    const notReady = {
+      ...startupReport,
+      ready: false,
+      errors: [{ frame: 3, message: 'boom' }],
+    };
+    await useClockRuntime('clock-not-ready', {
+      initial: { mode: 'agent', state: 'booting' },
+      final: { mode: 'agent', state: 'not_ready', startup: notReady },
+      finalDelayMs: 300,
+    });
+    const up = await runCli(
+      ['dev', 'up', '--runtime', 'node', '--clock', 'agent'],
+      appA,
+    );
+    expect(up.exitCode, up.stderr).toBe(2);
+    expect(JSON.parse(up.stdout)).toMatchObject({
+      ok: true,
+      data: { clockMode: 'agent', clock: notReady },
+    });
+    // Still running: a second dev up attaches and reports the same.
+    const again = await runCli(['dev', 'up', '--raw'], appA);
+    expect(again.exitCode, again.stderr).toBe(2);
+    expect(JSON.parse(again.stdout)).toMatchObject({
+      action: 'attached',
+      clockMode: 'agent',
+      clock: notReady,
+    });
+    const mismatch = await runCli(['dev', 'up', '--clock', 'realtime'], appA);
+    expect(mismatch.exitCode).toBe(1);
+    expect(JSON.parse(mismatch.stderr).error.code).toBe(
+      'runtime_clock_mismatch',
+    );
+
+    const down = await runCli(['dev', 'down'], appA);
+    expect(down.exitCode, down.stderr).toBe(0);
+  });
+
+  test('a boot that outlasts --timeout is runtime_boot_timeout, exit 1, session left running', async () => {
+    await useClockRuntime('clock-stuck', {
+      initial: { mode: 'agent', state: 'booting' },
+    });
+    const up = await runCli(
+      [
+        'dev',
+        'up',
+        '--runtime',
+        'node',
+        '--clock',
+        'agent',
+        '--timeout',
+        '1500',
+      ],
+      appA,
+    );
+    expect(up.exitCode).toBe(1);
+    const failure = JSON.parse(up.stderr);
+    expect(failure.error.code).toBe('runtime_boot_timeout');
+    expect(failure.error.message).toContain('1500ms');
+    expect(failure.error.details.clock).toEqual({
+      mode: 'agent',
+      state: 'booting',
+    });
+    expect((await runCli(['dev', 'status'], appA)).exitCode).toBe(0);
+
+    const down = await runCli(['dev', 'down'], appA);
+    expect(down.exitCode, down.stderr).toBe(0);
+  });
+
+  test('a real-time session reports clockMode realtime and no clock', async () => {
+    await useClockRuntime('clock-realtime', undefined);
+    const up = await runCli(['dev', 'up', '--raw'], appA);
+    expect(up.exitCode, up.stderr).toBe(0);
+    const result = JSON.parse(up.stdout);
+    expect(result.clockMode).toBe('realtime');
+    expect(result).not.toHaveProperty('clock');
+
+    const down = await runCli(['dev', 'down'], appA);
+    expect(down.exitCode, down.stderr).toBe(0);
+  });
+
+  test('--clock agent contradicted by --runtime chromium fails before starting anything', async () => {
+    const environmentCapturePath = await useClockRuntime(
+      'clock-chromium',
+      undefined,
+    );
+    await writeFile(
+      path.join(appA, 'iwsdk.config.json'),
+      '{"version":"iwsdk.project.v1","dev":{"runtime":"chromium"}}\n',
+      'utf8',
+    );
+    const up = await runCli(
+      ['dev', 'up', '--clock', 'agent', '--runtime', 'chromium'],
+      appA,
+    );
+    expect(up.exitCode).toBe(1);
+    expect(JSON.parse(up.stderr).error.message).toBe(
+      '--runtime chromium contradicts --clock agent: the Node runtime runs on agent time (--runtime node, or --clock agent) and Chromium in real time; drop one of them',
+    );
+    expect(existsSync(environmentCapturePath)).toBe(false);
+
+    const restart = await runCli(['dev', 'restart', '--seed', '2'], appA);
+    expect(restart.exitCode).toBe(1);
+    expect(JSON.parse(restart.stderr).error.message).toBe(
+      '--seed needs the Node runtime on agent time (--runtime node)',
+    );
+  });
 });

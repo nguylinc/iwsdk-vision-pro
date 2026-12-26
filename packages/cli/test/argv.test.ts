@@ -6,7 +6,11 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import { parseArgv, parseOptionalPositiveIntegerOption } from '../src/argv.js';
+import {
+  collectOptionValues,
+  parseArgv,
+  parseOptionalPositiveIntegerOption,
+} from '../src/argv.js';
 
 describe('CLI argument parsing', () => {
   test('parses dev session values and positive/negative boolean flags', () => {
@@ -28,7 +32,7 @@ describe('CLI argument parsing', () => {
       options: {
         aiMode: 'agent',
         headless: true,
-        noOpen: true,
+        open: false,
         screenshotHeight: '720',
         screenshotWidth: '1280',
       },
@@ -48,6 +52,81 @@ describe('CLI argument parsing', () => {
     );
     expect(() => parseOptionalPositiveIntegerOption('0', '--width')).toThrow(
       '--width must be a positive integer',
+    );
+  });
+
+  test('collects every value of a repeated flag, verbatim', () => {
+    const argv = [
+      'clock',
+      'advance',
+      '2s',
+      '--until',
+      "enters Grabbed on 'mug'",
+      '--until',
+      'js $obj("lamp").intensity > 0 && $world.x # not a comment',
+      '--trace',
+      'Object3D.worldPosition[1] on "ball"',
+      '--until',
+      'error',
+      '--raw',
+    ];
+    expect(collectOptionValues(argv, 'until')).toEqual([
+      "enters Grabbed on 'mug'",
+      'js $obj("lamp").intensity > 0 && $world.x # not a comment',
+      'error',
+    ]);
+    expect(collectOptionValues(argv, 'trace')).toEqual([
+      'Object3D.worldPosition[1] on "ball"',
+    ]);
+    expect(collectOptionValues(argv, 'raw')).toEqual([true]);
+    expect(collectOptionValues(argv, 'capture')).toEqual([]);
+    // parseArgv keeps the last value, as before.
+    expect(parseArgv(argv)).toEqual({
+      positionals: ['clock', 'advance', '2s'],
+      options: {
+        until: 'error',
+        trace: 'Object3D.worldPosition[1] on "ball"',
+        raw: true,
+      },
+    });
+  });
+
+  test('takes a negative number as a value, not a flag', () => {
+    expect(
+      parseArgv(['clock', 'replay', 'journal.sh', '--upto', '-1', '--raw']),
+    ).toEqual({
+      positionals: ['clock', 'replay', 'journal.sh'],
+      options: { upto: '-1', raw: true },
+    });
+    expect(collectOptionValues(['--wall-budget', '30s'], 'wallBudget')).toEqual(
+      ['30s'],
+    );
+  });
+});
+
+describe('argv v2 (DESIGN §3.5)', () => {
+  test('--flag=value, --no-flag and booleans that never swallow a positional', () => {
+    expect(
+      parseArgv(['clock', 'advance', '--until=xr presenting', '2s']),
+    ).toEqual({
+      positionals: ['clock', 'advance', '2s'],
+      options: { until: 'xr presenting' },
+    });
+    expect(parseArgv(['xr', 'select', '--no-reload']).options).toEqual({
+      reload: false,
+    });
+    const booleans = new Set(['raw', 'muted']);
+    expect(parseArgv(['--raw', '2s'], booleans)).toEqual({
+      positionals: ['2s'],
+      options: { raw: true },
+    });
+    expect(parseArgv(['--muted', 'false', 'x'], booleans)).toEqual({
+      positionals: ['x'],
+      options: { muted: false },
+    });
+    expect(parseArgv(['--count', '-1']).options).toEqual({ count: '-1' });
+    expect(collectOptionValues(['--until=a', '--until', 'b'], 'until')).toEqual(
+      ['a', 'b'],
     );
   });
 });

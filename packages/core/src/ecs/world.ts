@@ -47,6 +47,7 @@ import {
 import { Transform } from '../transform/transform.js';
 import { Visibility } from '../visibility/visibility-component.js';
 import { Entity } from './entity.js';
+import { ownSubscriptions } from './query-subscriptions.js';
 
 export enum VisibilityState {
   NonImmersive = 'non-immersive',
@@ -194,6 +195,9 @@ export class World extends ElicsWorld {
     indexTipSpaces: { left: Entity; right: Entity };
   };
 
+  /** Query subscriptions each system made in `init()`. */
+  private readonly systemSubscriptions = new WeakMap<object, (() => void)[]>();
+
   // Vision Pro fork: elics sizes every component's typed arrays for this many
   // entities up front and never grows them (its default, 1,000, threw a
   // RangeError past it), so the fork's default is 10,000.
@@ -205,6 +209,31 @@ export class World extends ElicsWorld {
       component.bitmask = null;
       component.typeId = -1;
     }
+    // End a system's query subscriptions with the system, whether or not its
+    // destroy() calls super. Otherwise they keep running after a hot reload.
+    const register = this.registerSystem.bind(this);
+    this.registerSystem = ((systemClass, options) => {
+      const isNew = !this.hasSystem(systemClass);
+      const subscriptions = ownSubscriptions(() =>
+        register(systemClass, options),
+      );
+      const system = this.getSystem(systemClass);
+      if (isNew && system) {
+        this.systemSubscriptions.set(system, subscriptions);
+      }
+      return this;
+    }) as typeof this.registerSystem;
+    const unregister = this.unregisterSystem.bind(this);
+    this.unregisterSystem = ((systemClass) => {
+      const system = this.getSystem(systemClass);
+      try {
+        unregister(systemClass);
+      } finally {
+        if (system) {
+          this.endQuerySubscriptions(system);
+        }
+      }
+    }) as typeof this.unregisterSystem;
     const originalReleaseFunc = this.entityManager.releaseEntityInstance.bind(
       this.entityManager,
     );
@@ -226,6 +255,15 @@ export class World extends ElicsWorld {
         delete entity.object3D;
       }
     };
+  }
+
+  /**
+   * End the query subscriptions a system made in `init()`. Hot reload calls it for the systems it replaces.
+   * @internal
+   */
+  endQuerySubscriptions(system: object): void {
+    this.systemSubscriptions.get(system)?.forEach((end) => end());
+    this.systemSubscriptions.delete(system);
   }
 
   /**
@@ -732,8 +770,37 @@ export class World extends ElicsWorld {
     }
   }
 
+  private frameWaiters: Array<{ frames: number; resolve: () => void }> = [];
+
+  /**
+   * Resolves once `frames` more frames have run their systems. Development
+   * tools use it to let an input they queued apply before they read what it
+   * did (`xr press-ui` checks what the ray is on after the aim).
+   *
+   * @internal
+   */
+  afterFrames(frames: number): Promise<void> {
+    return new Promise((resolve) =>
+      this.frameWaiters.push({ frames: Math.max(1, frames), resolve }),
+    );
+  }
+
   update(delta: number, time: number): void {
     super.update(delta, time);
+    if (this.frameWaiters.length > 0) {
+      const due: Array<() => void> = [];
+      this.frameWaiters = this.frameWaiters.filter((waiter) => {
+        waiter.frames -= 1;
+        if (waiter.frames > 0) {
+          return true;
+        }
+        due.push(waiter.resolve);
+        return false;
+      });
+      for (const resolve of due) {
+        resolve();
+      }
+    }
   }
 
   registerComponent(component: AnyComponent): this {

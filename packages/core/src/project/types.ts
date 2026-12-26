@@ -235,6 +235,18 @@ export interface ProjectDevOptions {
    * edited, `warn` only reports it, `off` skips the check.
    */
   agentGuidance?: 'auto' | 'warn' | 'off';
+  /**
+   * The managed runtime for headless dev sessions: `chromium` (default), `node` (the app runs in a Node child
+   * process, no browser), or `auto` (Node on GPU-less Linux hosts when it is installed, else Chromium). The
+   * `iwsdk dev --runtime` flag and `IWSDK_RUNTIME` override it.
+   */
+  runtime?: 'chromium' | 'node' | 'auto';
+  /**
+   * Replace edited systems in the running app instead of reloading the page. Off by default; new projects turn it
+   * on. Only for systems that undo in `destroy` what `init` did, and build in `init` from component values: check
+   * yours with `ecs check-reload` before you turn it on. Development only.
+   */
+  hotSystems?: boolean;
 }
 
 export interface ProjectModuleDeclaration {

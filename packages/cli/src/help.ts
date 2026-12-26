@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import { isNodeAgentProfile } from './cli-profile.js';
 import { REFERENCE_POSITIONAL_FIELDS } from './commands/reference.js';
 import {
   getRuntimeOperationByCliPath,
@@ -19,8 +20,9 @@ function describeSchemaType(schema: JsonSchema): string {
   if (schema.type) {
     return schema.type;
   }
-  if (schema.oneOf?.length) {
-    return schema.oneOf.map((entry) => describeSchemaType(entry)).join(' | ');
+  const union = schema.oneOf ?? schema.anyOf;
+  if (union?.length) {
+    return union.map((entry) => describeSchemaType(entry)).join(' | ');
   }
   return 'value';
 }
@@ -84,7 +86,14 @@ const RUNTIME_HELP_EXAMPLES: Record<string, unknown> = {
     steps: [{ label: 'press', target: 'counter-button', press: {} }],
   },
   xr_set_hand_pose: { device: 'hand-right', poseId: 'point' },
+  xr_press_ui: { panel: 'Welcome Panel', selector: '#xr-button' },
+  xr_get_transform: { device: 'controller-right' },
   browser_filmstrip: { count: 6, every: 5 },
+  xr_animate_to: {
+    device: 'controller-right',
+    position: { x: 0.1, y: 1.5, z: -0.9 },
+    duration: 0.2,
+  },
 };
 
 function schemaExample(schema: JsonSchema): unknown {
@@ -140,15 +149,24 @@ export function buildRuntimeCommandHelp(
     }`,
     '',
     `Description: ${operation.description}`,
-    `MCP tool: ${operation.mcpName}`,
-    `WebSocket method: ${operation.wsMethod}`,
+    // A Node-only front end has no MCP server and no headsets.
+    ...(isNodeAgentProfile()
+      ? []
+      : [
+          `MCP tool: ${operation.mcpName}`,
+          `WebSocket method: ${operation.wsMethod}`,
+        ]),
     '',
     'Parameters:',
   ];
 
   const properties = operation.inputSchema.properties ?? {};
   const required = new Set(operation.inputSchema.required ?? []);
-  const propertyEntries = Object.entries(properties);
+  const propertyEntries = Object.entries(properties).filter(
+    ([name]) =>
+      !isNodeAgentProfile() ||
+      (name !== 'expectedTab' && name !== 'runtimeTarget'),
+  );
   if (propertyEntries.length === 0) {
     lines.push('  (none)');
   } else {
@@ -177,6 +195,14 @@ export function buildRuntimeCommandHelp(
       '  --output-file <path>   Write the PNG to this path and return screenshotPath; takes precedence over --raw',
     );
   }
+  if (operation.mcpName === 'browser_screenshot') {
+    lines.push(
+      '  --views front,left,right   Agent time: the XR self-review in one call. Enters XR if needed, points the',
+      '                             headset at each view (front, left, right, down, up, back), advances 1 frame',
+      '                             and writes <output-dir>/<view>.png (default artifacts/views)',
+      '  --output-dir <dir>         Where --views writes its images',
+    );
+  }
   if (operation.mcpName === 'ecs_step') {
     lines.push(
       '  --frames <count>      Alias for input count',
@@ -193,6 +219,11 @@ export function buildRuntimeCommandHelp(
   }
   if (operation.mcpName === 'browser_set_muted') {
     lines.push('  --muted <true|false>  Alias for input muted');
+  }
+  if (operation.mcpName === 'browser_reload_page') {
+    lines.push(
+      '  --boot <ready|none>   Alias for input boot (agent time; see iwsdk clock --help)',
+    );
   }
   if (operation.mcpName === 'browser_get_console_logs') {
     lines.push(
@@ -218,7 +249,7 @@ export function buildRuntimeDomainHelp(domain: string): string[] {
   );
   if (domain === 'browser') {
     actions.push(
-      `  ${'run'.padEnd(24)} Run trusted workspace Playwright code against the existing managed browser (requires explicit dev-server opt-in).`,
+      `  ${'run'.padEnd(24)} Run trusted workspace automation code against the existing managed runtime (requires explicit dev-server opt-in).`,
     );
   }
   return [
@@ -242,16 +273,24 @@ export function buildMcpInspectHelp(): string[] {
 
 export function buildBrowserRunHelp(): string[] {
   return [
-    'Usage: iwsdk browser run <workspace-script.mjs> [--timeout <ms>] [--workspace <path>]',
+    'Usage: iwsdk browser run <workspace-script.mjs> [--timeout <ms>] [--sha256 <hex>] [--workspace <path>]',
     '',
-    'Run trusted local Playwright code against the existing managed Chromium session.',
+    'Run trusted local automation code against the existing managed runtime.',
     'Start the dev server with --allow-browser-automation first.',
     'The script must stay inside the workspace and export a default function or named run function.',
-    'It receives { browser, context, page, frame, cdp, workspaceRoot }.',
+    '',
+    'Chromium: it receives { browser, context, page, frame, cdp, workspaceRoot } (Playwright objects).',
     'IWSDK owns the managed browser, context, and page; destructive close operations are blocked.',
+    '',
+    'Node runtime: it receives { page, frame, runtime: "node", signal, workspaceRoot }. page (and frame) is a',
+    'facade whose calls (evaluate, screenshot as PNG, mouse, keyboard, url, title) run on the page the lease holds,',
+    'between frames; browser, context and cdp are there but throw (no browser, DOM layout or CDP), and nothing in',
+    'the script can wait for time (page.reload, waitForTimeout: run iwsdk browser reload / clock advance outside it).',
     '',
     'Options:',
     '  --timeout <ms>       Script timeout. Defaults to 60000.',
+    "  --sha256 <hex>       The entry file's expected sha256 (agent-time journals record it); a different",
+    '                       file still runs, with a warning on stderr.',
     '  --workspace <path>   Resolve a running IWSDK workspace explicitly.',
   ];
 }
@@ -322,26 +361,149 @@ export function buildReferenceCommandHelp(action?: string): string[] {
   ];
 }
 
+/**
+ * `iwsdk dev up|restart` options. `nodeAgent`: offered by a Node-only, agent-time front end (`runCli({ profile:
+ * 'node-agent' })`); the others ask for Chromium, a person-watched session or a headset.
+ */
+export const DEV_UP_OPTIONS: ReadonlyArray<{
+  flag: string;
+  key: string;
+  help: string[];
+  nodeAgent?: true;
+}> = [
+  {
+    flag: '--ai-mode <mode>',
+    key: 'aiMode',
+    help: ['AI session: agent (headless) or collaborate (headed)'],
+  },
+  {
+    flag: '--headless',
+    key: 'headless',
+    help: ['Launch the managed browser headlessly'],
+  },
+  {
+    flag: '--headed',
+    key: 'headed',
+    help: ['Launch the managed browser headed (default)'],
+  },
+  {
+    flag: '--open',
+    key: 'open',
+    help: ['Open the managed browser on startup (default)'],
+  },
+  {
+    flag: '--no-open',
+    key: 'noOpen',
+    help: [
+      'Do not open the managed browser on startup (not with --clock agent)',
+    ],
+  },
+  {
+    flag: '--native-xr-control',
+    key: 'nativeXrControl',
+    help: ['Control native Quest WebXR through ADB-reversed localhost'],
+  },
+  {
+    flag: '--screenshot-width <pixels>',
+    key: 'screenshotWidth',
+    help: ['Positive screenshot width; default behavior is 800px'],
+    nodeAgent: true,
+  },
+  {
+    flag: '--screenshot-height <pixels>',
+    key: 'screenshotHeight',
+    help: ['Positive screenshot height; default behavior is 800px'],
+    nodeAgent: true,
+  },
+  {
+    flag: '--runtime <chromium|node|auto>',
+    key: 'runtime',
+    help: [
+      'Managed runtime: chromium (default, real time), node (headless, no',
+      'browser: the app runs in a Node process, always on agent time) or',
+      'auto (node for --clock agent on GPU-less Linux, else chromium)',
+    ],
+  },
+  {
+    flag: '--clock <agent|realtime>',
+    key: 'clock',
+    help: [
+      'agent: agent-controlled time (the Node runtime; headless; implied by',
+      '--runtime node); the app is frozen between frames and only',
+      '"iwsdk clock advance" moves time. Exits 2 when the app is not ready',
+      '(see iwsdk clock --help). realtime (default): real time, in Chromium',
+    ],
+  },
+  {
+    flag: '--boot <ready|none>',
+    key: 'boot',
+    help: [
+      'With --clock agent: advance until the app is ready (default), or freeze',
+      "before the page's scripts run",
+    ],
+    nodeAgent: true,
+  },
+  {
+    flag: '--seed <n>',
+    key: 'seed',
+    help: ['With --clock agent: the random seed of the run (default 1)'],
+    nodeAgent: true,
+  },
+  {
+    flag: '--allow-browser-automation',
+    key: 'allowBrowserAutomation',
+    help: [
+      'Enable the local browser run scripts (Playwright, or page calls',
+      'through the dev server on the Node runtime)',
+    ],
+  },
+  {
+    flag: '--foreground',
+    key: 'foreground',
+    help: ['Keep the package-manager process attached'],
+    nodeAgent: true,
+  },
+  {
+    flag: '--timeout <milliseconds>',
+    key: 'timeout',
+    help: [
+      'Runtime readiness timeout (default: 60000; 180000 with --clock agent)',
+    ],
+    nodeAgent: true,
+  },
+  {
+    flag: '--raw',
+    key: 'raw',
+    help: ['Print the result object without the {ok, data} envelope'],
+    nodeAgent: true,
+  },
+  {
+    flag: '--workspace <path>',
+    key: 'workspace',
+    help: ['Select an IWSDK application explicitly'],
+    nodeAgent: true,
+  },
+];
+
 export function buildDevCommandHelp(action?: string): string[] {
   if (action === 'up' || action === 'restart') {
+    const nodeAgent = isNodeAgentProfile();
     return [
       `Usage: iwsdk dev ${action} [options]`,
       '',
-      'Start the project runtime with operator-owned managed-session settings.',
+      nodeAgent
+        ? 'Start the dev server and the Node runtime on agent time.'
+        : 'Start the project runtime with operator-owned managed-session settings.',
       '',
       'Options:',
-      '  --ai-mode <mode>             AI session: agent (headless) or collaborate (headed)',
-      '  --headless                    Launch the managed browser headlessly',
-      '  --headed                      Launch the managed browser headed (default)',
-      '  --open                         Open the managed browser on startup (default)',
-      '  --no-open                      Do not open the managed browser on startup',
-      '  --native-xr-control            Control native Quest WebXR through ADB-reversed localhost',
-      '  --screenshot-width <pixels>    Positive screenshot width; default behavior is 800px',
-      '  --screenshot-height <pixels>   Positive screenshot height; default behavior is 800px',
-      '  --allow-browser-automation     Enable the local same-session Playwright runner',
-      '  --foreground                   Keep the package-manager process attached',
-      '  --timeout <milliseconds>       Runtime readiness timeout (default: 60000)',
-      '  --workspace <path>             Select an IWSDK application explicitly',
+      ...DEV_UP_OPTIONS.filter(
+        (option) => !nodeAgent || option.nodeAgent,
+      ).flatMap((option) =>
+        option.help.map(
+          (line, index) =>
+            `  ${(index === 0 ? option.flag : '').padEnd(30)} ${line}`,
+        ),
+      ),
     ];
   }
 
@@ -354,7 +516,7 @@ export function buildDevCommandHelp(action?: string): string[] {
     '  down [--workspace <path>]',
     '  status [--workspace <path>]',
     '  logs [--tail <lines>] [--workspace <path>]',
-    '  open [--workspace <path>]',
+    ...(isNodeAgentProfile() ? [] : ['  open [--workspace <path>]']),
   ];
 }
 
@@ -411,7 +573,7 @@ export function usageLines(): string[] {
     '',
     'Commands:',
     '  status',
-    '  dev up|restart [--ai-mode <mode>] [--headed|--headless] [--open|--no-open]',
+    '  dev up|restart [--ai-mode <mode>] [--runtime <chromium|node|auto>] [--clock agent|realtime] [--headed|--headless] [--open|--no-open]',
     '  runtime status|targets|wait|recover|pair-headset',
     '  dev down|logs|open|status',
     '  adapter sync|status|prune|prompt',
@@ -426,6 +588,7 @@ export function usageLines(): string[] {
     '  scene <action>',
     '  ui <action>',
     '  ecs <action>',
+    '  clock status|advance|cancel   Agent-controlled time (iwsdk clock --help)',
   ];
 }
 

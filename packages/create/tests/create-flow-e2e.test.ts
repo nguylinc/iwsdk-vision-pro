@@ -89,8 +89,10 @@ const MANAGED_WORKSPACE_HEADERS = {
 const BUNDLE_PACKAGE_PATHS: Record<string, string> = {
   '@iwsdk/cli': 'packages/cli/iwsdk-cli.tgz',
   '@iwsdk/core': 'packages/core/iwsdk-core.tgz',
+  '@iwsdk/dev-runtime': 'packages/dev-runtime/iwsdk-dev-runtime.tgz',
   '@iwsdk/locomotor': 'packages/locomotor/iwsdk-locomotor.tgz',
   '@iwsdk/reference': 'packages/reference/iwsdk-reference.tgz',
+  '@iwsdk/runtime-node': 'packages/runtime-node/iwsdk-runtime-node.tgz',
   '@iwsdk/scene-composition':
     'packages/scene-composition/iwsdk-scene-composition.tgz',
   '@iwsdk/vite-plugin-dev':
@@ -748,7 +750,7 @@ describe('create-iwsdk scene flow E2E', () => {
             path.join(appRoot, 'pnpm-lock.yaml'),
             'utf8',
           );
-          expect(pnpmLock).toMatch(/^  sharp@0\.35\.4:/mu);
+          expect(pnpmLock).toContain(`\n  sharp@${EXPECTED_SHARP_VERSION}:`);
           expect(pnpmLock).not.toMatch(/^  sharp@0\.34\./mu);
           expect(install.stderr + install.stdout).not.toContain(
             'Ignored build scripts',

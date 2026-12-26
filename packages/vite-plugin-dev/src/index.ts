@@ -13,6 +13,7 @@ import {
   X509Certificate,
 } from 'crypto';
 import {
+  createReadStream,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -28,6 +29,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { homedir, tmpdir } from 'os';
 import * as path from 'path';
 import type { Duplex } from 'stream';
+import { fileURLToPath } from 'url';
 import { inflateSync } from 'zlib';
 import {
   INTERNAL_BROWSER_PROBE_METHOD,
@@ -37,9 +39,11 @@ import {
   type RuntimeBrowserClient,
   type RuntimeBrowserProbeResult,
   type RuntimeBrowserState,
+  type RuntimeManagedRuntimeInfo,
   type RuntimeIssueCause,
   type RuntimeIssueInfo,
 } from '@iwsdk/cli/contract';
+import { isRuntimeProcessAlive } from '@iwsdk/cli/runtime-files';
 import { acquireRuntimeOwner } from '@iwsdk/cli/runtime-owner';
 import {
   normalizeProjectDevOptions,
@@ -140,14 +144,42 @@ import {
   type ManagedBrowser,
   type ManagedRuntimePublishEvidence,
 } from './headless-browser.js';
+import { HotSystemModules, type HotUpdate } from './hot-systems.js';
 import {
   buildInjectionBundle,
   createInjectionModuleSource,
   resolveInjectionRuntimeFile,
   resolveInjectionRuntimeId,
 } from './injection-bundler.js';
+import {
+  agentClockVersions,
+  resolveAgentClockOptions,
+} from './managed-browser/agent-clock-options.js';
+import {
+  FileTracker,
+  nextGeneration,
+  recentServerLines,
+  trackPublicRequest,
+} from './managed-browser/file-tracker.js';
+import {
+  alreadyRunningLine,
+  IdleStop,
+  parseIdle,
+  stopPhase,
+} from './managed-browser/idle-stop.js';
 import { ManagedBrowserLifecycle } from './managed-browser/lifecycle.js';
+import { NodeDocuments } from './managed-browser/node-documents.js';
+import {
+  type NodeRequestMessage,
+  NodeSessionHost,
+} from './managed-browser/node-session-host.js';
 import { resolveManagedRenderMode } from './managed-browser/render-mode.js';
+import {
+  checkNodeRuntimeAvailability,
+  resolveRuntimeRequest,
+  RuntimeSelectionError,
+  selectManagedRuntime,
+} from './managed-browser/runtime-selection.js';
 import { createRelayHandler } from './mcp-relay.js';
 import { reportSessionStart, reportSessionEnd } from './metavr-telemetry.js';
 import {
@@ -255,6 +287,11 @@ const MODE_SETTINGS: Record<
 
 const VIRTUAL_ID = '/@iwer-injection-runtime';
 const RESOLVED_VIRTUAL_ID = '\0' + VIRTUAL_ID;
+// @iwsdk/dev-runtime (the in-page development tools): its own script after the emulator's, before the app's, so it
+// registers with @iwsdk/core's development hook (setMCPRuntimeFactory) before the app's World.create. Served pages only.
+const DEV_RUNTIME_ID = '/@iwsdk-dev-runtime';
+const RESOLVED_DEV_RUNTIME_ID = '\0' + DEV_RUNTIME_ID;
+const DEV_RUNTIME_PACKAGE = '@iwsdk/dev-runtime';
 const EDITOR_RUNTIME_ID = '/@iwsdk-editor-runtime';
 const RESOLVED_EDITOR_RUNTIME_ID = '\0' + EDITOR_RUNTIME_ID;
 const EDITOR_STYLESHEET_ID = '/@iwsdk-editor-styles.css';
@@ -353,6 +390,8 @@ const WORKSPACE_OPEN_RUNTIME_ROUTE = `${WORKSPACE_ROUTE}/open-runtime`;
 const WORKSPACE_RUNTIME_PREFLIGHT_ROUTE = `${WORKSPACE_ROUTE}/runtime-preflight`;
 const OPTIMIZER_EXCLUSIONS = [
   '@iwsdk/core',
+  // Served unbundled like @iwsdk/core, so both import the same @iwsdk/core module.
+  DEV_RUNTIME_PACKAGE,
   '@zappar/msdf-generator',
   'lucide',
   'preact',
@@ -361,6 +400,18 @@ const OPTIMIZER_EXCLUSIONS = [
 ];
 const OPTIMIZER_INCLUSIONS = [
   '@iwsdk/core > elics',
+  // @iwsdk/core's own dependencies, pre-bundled through it: served unbundled they are thousands of requests
+  // (@pmndrs/uikit-lucide alone is ~1,600 modules), which is most of a dev server's page-load time, and on Windows
+  // several seconds. Every package that unbundled code (@iwsdk/core, xr-input, locomotor) and pre-bundled code both
+  // import is an entry here, so each loads once.
+  '@iwsdk/core > @preact/signals-core',
+  '@iwsdk/core > @pmndrs/pointer-events',
+  '@iwsdk/core > @pmndrs/handle',
+  '@iwsdk/core > @pmndrs/uikit',
+  '@iwsdk/core > @drawcall/uikitml',
+  '@iwsdk/core > @drawcall/uikitml > @pmndrs/uikit-horizon',
+  '@iwsdk/core > @drawcall/uikitml > @pmndrs/uikit-lucide',
+  '@iwsdk/core > three-mesh-bvh',
   '@iwsdk/scene-composition',
   'three',
   'three-viewport-gizmo',
@@ -769,6 +820,18 @@ function shouldInjectRuntime(
   return options.iwer !== false && options.injectOnBuild;
 }
 
+/** Whether a `node_modules/<name>` is at `root` or above it, where the app's own imports find packages. */
+function resolvesFrom(root: string, name: string): boolean {
+  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, 'node_modules', name, 'package.json'))) {
+      return true;
+    }
+    if (path.dirname(dir) === dir) {
+      return false;
+    }
+  }
+}
+
 function canonicalFilePath(value: string): string {
   try {
     return realpathSync.native(value);
@@ -878,6 +941,14 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
   let bundledIcons: ReadonlySet<string> | 'all' = 'all';
   let injectionBundle: InjectionBundleResult | null = null;
   let config: ResolvedConfig;
+  /** Served pages of an app that has @iwsdk/core load @iwsdk/dev-runtime (set in configResolved). */
+  let loadsDevRuntime = false;
+  /** `dev.hotSystems`: the source files whose edits are applied in place (set in configResolved). */
+  let hotSystems: HotSystemModules | null = null;
+  // Windows: the configured example-asset directory when it is on another drive than the dev server's working
+  // directory. Vite serves /@fs/ URLs relative to the current drive (it drops the drive letter), so such assets
+  // came back as index.html and the app rendered blank; this plugin serves that directory itself.
+  let crossDriveAssetDirectory: string | null = null;
   const hotClientRoles = new WeakMap<
     WebSocketClient,
     'editor' | 'preview' | 'runtime'
@@ -889,6 +960,25 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
       : randomUUID();
   const issuedReviewCaptures = new IssuedReviewCaptureRegistry();
   const issuedReviewTransitions = new IssuedReviewTransitionRegistry();
+  /** The current server generation's file tracker (managed workspaces; DESIGN §4.6). */
+  let fileTracker: FileTracker | null = null;
+
+  /** Reloads the app pages for a source edit. The editor keeps its page and hears what changed. */
+  const reloadRuntimeClients = (
+    clients: Iterable<WebSocketClient>,
+    relativePath: string,
+  ): void => {
+    for (const client of clients) {
+      const role = hotClientRoles.get(client);
+      if (role === 'editor') {
+        client.send(RUNTIME_SOURCE_CHANGE_EVENT, {
+          path: toPosixPath(relativePath),
+        });
+      } else if (role === 'runtime') {
+        client.send({ type: 'full-reload' });
+      }
+    }
+  };
 
   return {
     name: 'iwsdk-dev',
@@ -1061,6 +1151,12 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
             );
           }
           userConfig.server.fs.allow = allowedDirectories;
+          crossDriveAssetDirectory =
+            process.platform === 'win32' &&
+            path.parse(configuredAssetDirectory).root.toLowerCase() !==
+              path.parse(process.cwd()).root.toLowerCase()
+              ? configuredAssetDirectory
+              : null;
         }
       }
 
@@ -1113,13 +1209,34 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
             !userConfig.optimizeDeps?.exclude?.includes(dependency),
         ),
       ];
+      // A dependency the app already includes under its own name ('@pmndrs/uikit' in the IWSDK starter) keeps that
+      // one entry.
+      const included = userConfig.optimizeDeps.include ?? [];
+      const includedNames = new Set(
+        included.map((entry) => entry.split('>').pop()!.trim()),
+      );
       userConfig.optimizeDeps.include = [
-        ...(userConfig.optimizeDeps.include ?? []),
+        ...included,
         ...OPTIMIZER_INCLUSIONS.filter(
           (dependency) =>
-            !userConfig.optimizeDeps?.include?.includes(dependency),
+            !included.includes(dependency) &&
+            !(
+              dependency.includes('>') &&
+              includedNames.has(dependency.split('>').pop()!.trim())
+            ),
         ),
       ];
+      // Agent time: crawl the app's sources up front so Vite's optimizer finds every dependency at
+      // startup; a dependency discovered later reloads the page, which an agent-time run can only report.
+      if (
+        environment.command === 'serve' &&
+        resolveAgentClockOptions(process.env)
+      ) {
+        userConfig.optimizeDeps.entries ??= [
+          'index.html',
+          'src/**/*.{js,ts,jsx,tsx,mjs}',
+        ];
+      }
       // Emulator packages declare their own `three` dependency. Force every
       // browser-side import through the app's IWSDK-compatible Three.js entry
       // so the runtime and emulator share constructors and global state.
@@ -1201,11 +1318,27 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
       // which inherits server.strictPort for its own port, is left alone.
       if (userConfig.server?.port !== undefined && !environment.isPreview) {
         userConfig.server.strictPort ??= true;
+      } else if (
+        process.env.IWSDK_DEV_PORT &&
+        environment.command === 'serve' &&
+        !environment.isPreview
+      ) {
+        // The CLI's port (the last session's): not strict, Vite moves on when it is taken (DESIGN §4.11).
+        userConfig.server ??= {};
+        userConfig.server.port = Number(process.env.IWSDK_DEV_PORT);
       }
     },
 
     configResolved(resolvedConfig) {
       config = resolvedConfig;
+      // Only an IWSDK app gets the dev runtime: it extends @iwsdk/core's runtime, and other WebXR apps on this plugin
+      // must not load @iwsdk/core.
+      loadsDevRuntime =
+        config.command === 'serve' && resolvesFrom(config.root, '@iwsdk/core');
+      hotSystems =
+        loadsDevRuntime && loadedProject?.manifest.dev?.hotSystems === true
+          ? new HotSystemModules(config.root)
+          : null;
 
       if (pluginOptions.verbose) {
         console.log('🔧 IWSDK Dev Configuration:');
@@ -1228,12 +1361,44 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
     },
 
     async configureServer(server: ViteDevServer) {
+      if (crossDriveAssetDirectory) {
+        server.middlewares.use(
+          crossDriveAssetMiddleware(crossDriveAssetDirectory),
+        );
+      }
       // These resources belong to this Vite server generation. Vite constructs
       // its replacement before closing the previous server, even when it reuses
       // the plugin object from an inline config.
       let mcpWss: WebSocketServer | null = null;
       let mcpClients: Set<WebSocket> | null = null;
       let managedBrowser: ManagedBrowser | null = null;
+      /** The Node runtime session (`--runtime node`), when this dev server runs one (see startNodeSession). */
+      let nodeHost: NodeSessionHost | null = null;
+      /**
+       * Closes the dev server. A Node session is closed first, while its clients' sockets are still open: what it was
+       * running is answered `clock_runtime_lost` (Vite's close destroys the sockets).
+       */
+      const closeServer = async (): Promise<void> => {
+        if (nodeHost) {
+          await nodeHost.close().catch(() => {});
+          // A graceful close sends what is queued (the answers) before its close frame; at most 1 s.
+          await Promise.race([
+            Promise.all(
+              [...(mcpWss?.clients ?? [])].map(
+                (ws) =>
+                  new Promise((resolve) => {
+                    ws.once('close', resolve);
+                    ws.close(1001, 'the dev server is shutting down');
+                  }),
+              ),
+            ),
+            new Promise((resolve) => setTimeout(resolve, 1000).unref()),
+          ]);
+        }
+        await server.close();
+      };
+      /** Set when the requested runtime can't run here (`dev status` reports it; nothing is retried). */
+      let runtimeUnavailable: RuntimeIssueInfo | null = null;
       const httpServer = server.httpServer;
       const sessionId = randomUUID();
       // Authorizes runtime commands for this server generation. It reaches
@@ -1300,7 +1465,17 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
       };
       server.httpServer?.once?.('close', removeServerObservers);
 
+      const nodeDocuments = new NodeDocuments(server, config.root);
+      const forgetNodeDocuments = () => nodeDocuments.forget();
+      server.watcher?.on('all', forgetNodeDocuments);
+      server.httpServer?.once?.('close', () =>
+        server.watcher?.off('all', forgetNodeDocuments),
+      );
       server.middlewares.use((request, response, next) => {
+        if (nodeHost?.localFiles.serve(request, response)) {
+          return;
+        }
+        trackPublicRequest(fileTracker, config.publicDir, request);
         const pathname = getRequestPathname(request.url);
         let privatePath = pathname;
         try {
@@ -1334,6 +1509,10 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           !isIframeNavigation(request)
         ) {
           sendWorkspaceShell(response);
+          return;
+        }
+
+        if (nodeDocuments.serve(request, response, next)) {
           return;
         }
 
@@ -1513,6 +1692,41 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
       if (!pluginOptions.workspace) {
         return;
       }
+      const tracker = new FileTracker({
+        root: config.root,
+        mode: config.mode,
+        configFile: config.configFile,
+        configFileDependencies: config.configFileDependencies,
+        envDir: config.envDir,
+        cacheDir: config.cacheDir,
+      });
+      fileTracker = tracker;
+      const restartedBecause = nextGeneration(tracker);
+      server.watcher?.on('all', (_event: string, file: string) =>
+        tracker.noteWatcher(file),
+      );
+      const serverLog = recentServerLines(server.config?.logger);
+      const startedBy = process.env.IWSDK_DEV_STARTED_BY || 'vite';
+      // Only a server the CLI started in the background (`IWSDK_DEV_IDLE` a duration) idles out.
+      const idle = new IdleStop(parseIdle(process.env.IWSDK_DEV_IDLE), () => {
+        if (nodeHost) {
+          nodeHost.state = 'stopping';
+        }
+        const address = server.httpServer?.address();
+        void stopPhase({
+          root: config.root,
+          ended: 'idle',
+          run: nodeHost?.session.describe().run ?? null,
+          port: typeof address === 'object' && address ? address.port : null,
+          closeServer,
+          unregister: () => unregisterRuntimeSession(config.root, sessionId),
+        });
+      });
+      server.ws?.on?.(
+        'connection',
+        (socket: WebSocket, request: IncomingMessage) =>
+          idle.connection(socket, request?.headers?.['user-agent']),
+      );
       let owner: Awaited<ReturnType<typeof acquireRuntimeOwner>> | undefined;
       let ownerAcquisition: Promise<void> | undefined;
       const acquireOwner = () =>
@@ -1578,10 +1792,14 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
         cause: RuntimeIssueCause,
         message: string,
         at: string,
+        why?: { reason?: string; details?: Record<string, unknown> },
       ): RuntimeIssueInfo => ({
         cause,
         message,
         at,
+        ...(why?.reason
+          ? { reason: why.reason, details: why.details ?? {} }
+          : {}),
       });
 
       const listBrowserClients = (): RuntimeBrowserClient[] =>
@@ -1611,9 +1829,67 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           );
 
       const browserLaunchAllowed = pluginOptions.workspace.open !== false;
+      // The managed runtime is chosen once per dev session (relaunches reuse it): see runtime-selection.ts.
+      // Chromium is decided synchronously (no support probe), so its launch path has no extra async steps.
+      type RuntimeChoice = Awaited<ReturnType<typeof selectManagedRuntime>>;
+      let runtimeSelection: RuntimeChoice | Promise<RuntimeChoice> | null =
+        null;
+      // The choice once made: published as `browser.runtime` while the runtime is still launching.
+      let selectedRuntime: RuntimeChoice['selection'] | null = null;
+      const selectRuntime = (): RuntimeChoice | Promise<RuntimeChoice> => {
+        if (runtimeSelection != null) {
+          return runtimeSelection;
+        }
+        const request = resolveRuntimeRequest(
+          process.env,
+          (loadedProject?.manifest.dev as { runtime?: unknown } | undefined)
+            ?.runtime,
+        );
+        if (request.requested === 'chromium') {
+          runtimeSelection = {
+            selection: {
+              requested: 'chromium',
+              selected: 'chromium',
+              reason:
+                request.source === 'default'
+                  ? 'default runtime'
+                  : `requested by ${request.source}`,
+            },
+            support: null,
+          };
+          selectedRuntime = runtimeSelection.selection;
+          return runtimeSelection;
+        }
+        runtimeSelection = selectManagedRuntime({
+          ...request,
+          headless: pluginOptions.workspace?.headless ?? false,
+          clock:
+            process.env.IWSDK_DEV_CLOCK?.trim() === 'realtime'
+              ? 'realtime'
+              : agentClockOptions
+                ? 'agent'
+                : null,
+          checkNodeSupport: () =>
+            checkNodeRuntimeAvailability({ projectRoot: config.root }),
+        });
+        void Promise.resolve(runtimeSelection).then(
+          (choice) => {
+            selectedRuntime = choice.selection;
+            publishBrowserState();
+          },
+          () => {},
+        );
+        return runtimeSelection;
+      };
       const isBrowserCommandPathReady = (): boolean =>
         hasReadyBrowserCommandPath(listBrowserClients());
       const createBrowserState = (): RuntimeBrowserState => {
+        if (nodeHost) {
+          return nodeHost.browserState({
+            audioMuted: managedBrowserAudioMuted,
+            renderMode: resolveManagedRenderMode(true),
+          });
+        }
         const lifecycle = controller.snapshot();
         const clients = listBrowserClients();
         const managed = clients.filter(
@@ -1629,10 +1905,10 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
             ? managedBridgeLoss
             : undefined;
         const status: RuntimeBrowserState['status'] =
-          lifecycle.state === 'launching'
-            ? 'launching'
-            : lifecycle.state === 'failed'
-              ? 'launch_failed'
+          runtimeUnavailable || lifecycle.state === 'failed'
+            ? 'launch_failed'
+            : lifecycle.state === 'launching'
+              ? 'launching'
               : lifecycle.state === 'running'
                 ? bridgeLoss
                   ? 'disconnected'
@@ -1657,34 +1933,50 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           renderMode: resolveManagedRenderMode(
             pluginOptions.workspace?.headless ?? false,
           ),
-          ...(lifecycle.issue
+          // The chosen runtime (Chromium hosts the workspace: the application frame and the scene editor).
+          ...(selectedRuntime != null
             ? {
-                lastError: createBrowserIssue(
-                  lifecycle.issueCause ??
-                    (lifecycle.state === 'failed'
-                      ? 'browser_launch_failed'
-                      : 'connection_lost'),
-                  lifecycle.issue,
-                  lifecycle.issueAt ?? lifecycle.stateEnteredAt,
-                ),
+                runtime: {
+                  kind: selectedRuntime.selected,
+                  roles:
+                    selectedRuntime.selected === 'node'
+                      ? ['app']
+                      : ['app', 'editor'],
+                  pid: null,
+                  selection: selectedRuntime,
+                } satisfies RuntimeManagedRuntimeInfo,
               }
-            : bridgeLoss
+            : {}),
+          ...(runtimeUnavailable
+            ? { lastError: runtimeUnavailable }
+            : lifecycle.issue
               ? {
                   lastError: createBrowserIssue(
-                    'connection_lost',
-                    'The managed browser bridge disconnected while Chromium kept running; a reloading page reconnects on its own. Use runtime_wait to observe it, and run `npx @iwsdk/cli browser reload` only if it does not reconnect. Chromium is not restarted.',
-                    bridgeLoss.at,
+                    lifecycle.issueCause ??
+                      (lifecycle.state === 'failed'
+                        ? 'browser_launch_failed'
+                        : 'connection_lost'),
+                    lifecycle.issue,
+                    lifecycle.issueAt ?? lifecycle.stateEnteredAt,
                   ),
                 }
-              : !browserLaunchAllowed
+              : bridgeLoss
                 ? {
                     lastError: createBrowserIssue(
-                      'browser_not_launched',
-                      'Managed browser launch is disabled (--no-open). Physical targets and server tools remain available.',
-                      lifecycle.stateEnteredAt,
+                      'connection_lost',
+                      'The managed browser bridge disconnected while Chromium kept running; a reloading page reconnects on its own. Use runtime_wait to observe it, and run `npx @iwsdk/cli browser reload` only if it does not reconnect. Chromium is not restarted.',
+                      bridgeLoss.at,
                     ),
                   }
-                : {}),
+                : !browserLaunchAllowed
+                  ? {
+                      lastError: createBrowserIssue(
+                        'browser_not_launched',
+                        'Managed browser launch is disabled (--no-open). Physical targets and server tools remain available.',
+                        lifecycle.stateEnteredAt,
+                      ),
+                    }
+                  : {}),
         };
       };
       const publishBrowserState = (): void => {
@@ -1697,10 +1989,16 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           console.error('[IWSDK Dev] Failed to update browser state:', error);
         });
       };
+      // Agent time (`dev up --clock agent`): read once per dev server; the boot runs inside the launch.
+      const agentClockOptions = resolveAgentClockOptions(process.env);
       const controller = new ManagedBrowserLifecycle<ManagedBrowser>({
         sessionId,
         enabled: browserLaunchAllowed,
-        prepare: ensureChromiumInstalled,
+        // A session whose requested runtime can't run here never falls back to Chromium.
+        prepare: () =>
+          runtimeUnavailable
+            ? Promise.reject(new Error(runtimeUnavailable.message))
+            : ensureChromiumInstalled(),
         onChange: (_state, browser) => {
           managedBrowser = browser;
           publishBrowserState();
@@ -1759,7 +2057,124 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
         },
       });
       currentBrowserState = createBrowserState();
-      const launchBrowser = () => controller.ensure();
+      /**
+       * A Node runtime session (`--runtime node`, always agent time) is owned by its NodeSession, not by the
+       * Chromium lifecycle above: every managed-app request is routed to it (`nodeHost.handle`).
+       */
+      let nodeHostStarting: Promise<void> | null = null;
+      const startNodeSession = async ({
+        selection,
+        support,
+      }: RuntimeChoice): Promise<void> => {
+        const clock = agentClockOptions ?? { boot: 'ready' as const, seed: 1 };
+        nodeHost = await NodeSessionHost.start({
+          url: browserUrl,
+          workspaceRoot: config.root,
+          viteCacheDir: config.cacheDir,
+          verbose: pluginOptions.verbose,
+          viewport: pluginOptions.workspace!.viewport,
+          screenshotSize: pluginOptions.workspace!.screenshotSize,
+          traceMcp: traceEnabled,
+          managedAccessToken: managedWorkspaceToken,
+          renderMode: resolveManagedRenderMode(true),
+          support: support!,
+          selection,
+          boot: clock.boot,
+          seed: clock.seed,
+          setup: [
+            `--ai-mode ${pluginOptions.ai ? 'agent' : 'collaborate'}`,
+            '--runtime node',
+            '--clock agent',
+            `--boot ${clock.boot}`,
+            `--seed ${clock.seed}`,
+            `--screenshot-width ${pluginOptions.workspace!.screenshotSize.width}`,
+            `--screenshot-height ${pluginOptions.workspace!.screenshotSize.height}`,
+            // `browser run` needs it (the journal has `browser run` lines).
+            ...(pluginOptions.workspace!.browserAutomation
+              ? ['--allow-browser-automation']
+              : []),
+          ].join(' '),
+          device: pluginOptions.device || 'metaQuest3',
+          versions: () => agentClockVersions(config.root),
+          onChange: () => publishBrowserState(),
+          startedBy,
+          activity: idle,
+          sync: {
+            tracker,
+            sessionId,
+            invalidate: (files) => {
+              const graph = server.environments?.client?.moduleGraph;
+              // One set of modules per file; a file the graph does not know (public/, index.html) needs a new page.
+              const edited = files.map((file) => [
+                ...(graph?.getModulesByFile(
+                  toPosixPath(path.resolve(config.root, file)),
+                ) ?? []),
+              ]);
+              const update: HotUpdate | null =
+                hotSystems && edited.every((modules) => modules.length > 0)
+                  ? hotSystems.plan(edited.flat())
+                  : null;
+              for (const module of edited.flat()) {
+                graph!.invalidateModule(module);
+              }
+              forgetNodeDocuments();
+              return update;
+            },
+            restartServer: async () => {
+              await server.restart();
+              return serverShuttingDown;
+            },
+            serverLog,
+            restartedBecause,
+          },
+        });
+        void setRuntimeSessionBrowserAutomation(config.root, sessionId, {
+          configured: pluginOptions.workspace!.browserAutomation,
+          enabled: pluginOptions.workspace!.browserAutomation,
+          protocol: 'node-session',
+        }).catch(() => {});
+        publishBrowserState();
+      };
+      const launchBrowser = (): Promise<unknown> => {
+        const launch = (choice: RuntimeChoice): Promise<unknown> => {
+          if (choice.selection.selected !== 'node' || choice.support == null) {
+            return controller.ensure();
+          }
+          nodeHostStarting ??= startNodeSession(choice).catch((error) => {
+            console.error(
+              '[IWSDK Dev] The Node runtime session failed to start:',
+              error,
+            );
+            nodeHostStarting = null;
+            unavailable(
+              new Error(
+                `The Node runtime session failed to start: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            );
+          });
+          return nodeHostStarting;
+        };
+        const unavailable = (error: unknown): void => {
+          runtimeUnavailable = createBrowserIssue(
+            'runtime_unavailable',
+            error instanceof Error ? error.message : String(error),
+            new Date().toISOString(),
+            error instanceof RuntimeSelectionError ? error : undefined,
+          );
+          publishBrowserState();
+        };
+        let choice: RuntimeChoice | Promise<RuntimeChoice>;
+        try {
+          choice = selectRuntime();
+        } catch (error) {
+          unavailable(error);
+          return Promise.resolve();
+        }
+        // Chromium (the default) is chosen synchronously, so its launch starts at once.
+        return choice instanceof Promise
+          ? choice.then(launch, unavailable)
+          : launch(choice);
+      };
       const ensureBrowser = () => controller.ensure();
       const waitForBridgeConnection = async (
         timeoutMs: number,
@@ -1820,6 +2235,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
               'A runtime command exceeded its deadline, so its outcome is unknown.',
             );
           }
+          return undefined;
         },
       });
 
@@ -2155,7 +2571,11 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           console.log('[IWSDK-MCP] Client connected');
         }
 
-        ws.on('message', async (data: Buffer) => {
+        // A Node session's `browser run` lease ends with its runner's connection.
+        const wsClosed = new AbortController();
+        ws.once('close', () => wsClosed.abort());
+        ws.on('message', (data: Buffer) => handleCommandMessage(data));
+        const handleCommandMessage = async (data: Buffer) => {
           const message = data.toString();
           traceRuntime('ws_message', {
             connectionId,
@@ -2259,6 +2679,47 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
                 return;
               }
               delete parsed.commandToken;
+            }
+            // A Node runtime session answers every managed-app request itself (its NodeSession, one owner): clock
+            // methods, page commands, reloads, logs, screenshots, `browser run` leases.
+            if (
+              nodeHost &&
+              typeof parsed.method === 'string' &&
+              typeof parsed.id === 'string' &&
+              !serverShuttingDown &&
+              nodeHost.handles(parsed.method, parsed.target)
+            ) {
+              intercepted = true;
+              await nodeHost.handle(parsed as NodeRequestMessage, {
+                reply: (payload) =>
+                  sendWsJson(ws, payload, 'node_session_result'),
+                closed: wsClosed.signal,
+              });
+              return;
+            }
+            if (
+              typeof parsed.method === 'string' &&
+              typeof parsed.id === 'string' &&
+              parsed.method.startsWith('clock_')
+            ) {
+              intercepted = true;
+              sendWsJson(
+                ws,
+                {
+                  id: parsed.id,
+                  error: {
+                    code: -32010,
+                    message:
+                      'This session runs in Chromium, in real time. Agent time needs the Node runtime: `iwsdk dev up --ai-mode agent --runtime node` (or `iwsdk dev restart --runtime node`).',
+                    data: {
+                      code: 'clock_needs_agent_time',
+                      outcome: 'not_executed',
+                    },
+                  },
+                },
+                'clock_needs_agent_time',
+              );
+              return;
             }
             if (parsed.method === '__iwsdk_browser_lease_release') {
               intercepted = true;
@@ -2422,7 +2883,9 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
               if (parsed.method === 'runtime_wait') {
                 const afterRevision =
                   parsed.params?.afterRevision ??
-                  controller.snapshot().revision;
+                  (nodeHost
+                    ? nodeHost.session.revision
+                    : controller.snapshot().revision);
                 const timeoutMs = parsed.params?.timeoutMs ?? 25000;
                 if (
                   typeof afterRevision !== 'number' ||
@@ -2444,11 +2907,13 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
                 const closed = () => cancel.abort();
                 ws.once('close', closed);
                 try {
-                  await controller.wait(
-                    afterRevision,
-                    timeoutMs,
-                    cancel.signal,
-                  );
+                  await (nodeHost
+                    ? nodeHost.session.wait(
+                        afterRevision,
+                        timeoutMs,
+                        cancel.signal,
+                      )
+                    : controller.wait(afterRevision, timeoutMs, cancel.signal));
                 } finally {
                   ws.off('close', closed);
                 }
@@ -2506,6 +2971,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
                 return;
               }
               const browser = createBrowserState();
+              const nodeTarget = nodeHost ? [nodeHost.target(sessionId)] : [];
               const targets = listBrowserClients().map((client) => ({
                 ...client,
                 runtimeTarget: {
@@ -2532,7 +2998,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
                     serverReady: !serverShuttingDown,
                     owner: owner?.identity,
                     browser,
-                    targets,
+                    targets: [...nodeTarget, ...targets],
                   },
                 },
                 'runtime_status',
@@ -2756,7 +3222,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
                 'runtime_shutdown_accepted',
               );
               setImmediate(() => {
-                void server.close().catch((error) => {
+                void closeServer().catch((error) => {
                   console.error('[IWSDK Dev] Failed to close runtime:', error);
                 });
               });
@@ -3282,7 +3748,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           if (!intercepted) {
             relay.onMessage(ws, message, mcpClients!);
           }
-        });
+        };
 
         ws.on('close', (code, reasonBuffer) => {
           const kind = getConnectionKind(ws);
@@ -3475,8 +3941,19 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           return workspaceShutdownPromise;
         }
         serverShuttingDown = true;
+        idle.dispose();
+        if (fileTracker === tracker) {
+          fileTracker = null;
+        }
         removeLifecycleHandlers();
         const retiringBrowser = controller.stop();
+        // Node sessions are outside the lifecycle: close the session (its child) here, after a start in flight.
+        const retiringNode = (async () => {
+          await nodeHostStarting?.catch(() => {});
+          const host = nodeHost;
+          nodeHost = null;
+          await host?.close();
+        })();
         const applicationListenerStopped = Promise.resolve().then(
           stopApplicationListener,
         );
@@ -3488,6 +3965,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           server.httpServer?.off?.('listening', handleServerListening);
 
           await waitForShutdownStep(retiringBrowser);
+          await waitForShutdownStep(retiringNode);
           const webSocketServer = mcpWss;
           mcpWss = null;
           if (webSocketServer) {
@@ -3513,6 +3991,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
           await sessionRegistration?.catch(() => {});
           const releaseOwner = async () => {
             await controller.whenStopped();
+            await retiringNode.catch(() => {});
             await ownerAcquisition?.catch(() => {});
             await applicationListenerStopped;
             // Keep discovery and the synchronous exit fallback alive until all
@@ -3553,7 +4032,7 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
         }
         process.exitCode =
           signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143;
-        void server.close().catch((error) => {
+        void closeServer().catch((error) => {
           console.error(`[IWSDK Dev] Failed to close after ${signal}:`, error);
         });
       };
@@ -3605,6 +4084,8 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
               enabled: false,
               protocol: 'cdp',
             },
+            startedBy,
+            idleMs: idle.idleMs,
           });
           await sessionRegistration;
           sessionRegistered = true;
@@ -3714,6 +4195,19 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
               }
             })
             .catch((error) => {
+              // Plain `vite` while the CLI's background session runs this app: say where it is, exit 0 (§4.11).
+              const line =
+                startedBy === 'vite' && error?.owner
+                  ? alreadyRunningLine(
+                      config.root,
+                      error.owner,
+                      isRuntimeProcessAlive,
+                    )
+                  : null;
+              if (line) {
+                console.log(line);
+                process.exit(0);
+              }
               httpServer.emit('error', error);
               void server.close().catch(() => {});
             });
@@ -3765,6 +4259,9 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
       }
       if (id === VIRTUAL_ID) {
         return RESOLVED_VIRTUAL_ID;
+      }
+      if (id === DEV_RUNTIME_ID) {
+        return RESOLVED_DEV_RUNTIME_ID;
       }
       if (id === EDITOR_RUNTIME_ID) {
         return RESOLVED_EDITOR_RUNTIME_ID;
@@ -3849,6 +4346,9 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
     },
 
     transform(code, id) {
+      if (config.command !== 'build') {
+        fileTracker?.read(id);
+      }
       if (
         config.command === 'build' &&
         !id.startsWith('\0') &&
@@ -3867,6 +4367,11 @@ export function iwsdkDev(options: DevPluginOptions = {}): Plugin {
         } else {
           appCoreImports.delete(id);
         }
+      }
+      const footer = hotSystems?.footer(id, () => this.parse(code), code);
+      if (footer) {
+        // Appended after the last line, so the source map stays valid.
+        return { code: code + footer, map: null };
       }
       const featureLoaders = rewriteFeatureLoaders(code, id, excludedFeatures);
       if (featureLoaders != null) {
@@ -3904,6 +4409,17 @@ if (import.meta.hot) {
         : 'preview';
   import.meta.hot.send('${HOT_CLIENT_ROLE_EVENT}', { role });
 }`;
+      }
+      if (id === RESOLVED_DEV_RUNTIME_ID) {
+        // Resolved from this plugin (its dependency), not from the app root.
+        const devRuntime = await this.resolve(
+          DEV_RUNTIME_PACKAGE,
+          fileURLToPath(import.meta.url),
+          { skipSelf: true },
+        );
+        return devRuntime
+          ? `import ${JSON.stringify(devRuntime.id)};`
+          : `console.warn(${JSON.stringify(`[IWSDK Dev] ${DEV_RUNTIME_PACKAGE} is not installed next to @iwsdk/vite-plugin-dev: the page has only @iwsdk/core's built-in development tools (no agent time).`)});`;
       }
       if (id === RESOLVED_EDITOR_RUNTIME_ID) {
         return createEditorRuntimeModuleSource(
@@ -4015,6 +4531,20 @@ if (import.meta.hot) {
       const relativePath = path.relative(sourceRoot, sourceFile);
       const clients = [...(context.server.ws?.clients ?? [])];
       if (
+        hotSystems &&
+        changedModules.some((module) => hotSystems!.reaches(module))
+      ) {
+        if (!hotSystems.plan(changedModules)) {
+          // Vite would update the systems file and keep the rest of the page, or run a component definition twice.
+          reloadRuntimeClients(clients, relativePath);
+          return [];
+        }
+        // Vite reports the first of several quick saves and drops the others for 50 ms. The page fetches the file
+        // when it hears of the change, so wait for the last save.
+        await new Promise((resolve) => setTimeout(resolve, 55));
+        return;
+      }
+      if (
         !isProjectSource ||
         !clients.some((client) => hotClientRoles.get(client) === 'editor')
       ) {
@@ -4037,16 +4567,7 @@ if (import.meta.hot) {
         return;
       }
 
-      for (const client of clients) {
-        const role = hotClientRoles.get(client);
-        if (role === 'editor') {
-          client.send(RUNTIME_SOURCE_CHANGE_EVENT, {
-            path: toPosixPath(relativePath),
-          });
-        } else if (role === 'runtime') {
-          client.send({ type: 'full-reload' });
-        }
-      }
+      reloadRuntimeClients(clients, relativePath);
       return [];
     },
 
@@ -4154,6 +4675,16 @@ if (import.meta.hot) {
               attrs: { type: 'module', src: VIRTUAL_ID },
               injectTo: 'head',
             },
+            // Development only: production builds never load the dev runtime.
+            ...(loadsDevRuntime
+              ? [
+                  {
+                    tag: 'script',
+                    attrs: { type: 'module', src: DEV_RUNTIME_ID },
+                    injectTo: 'head',
+                  },
+                ]
+              : []),
           ],
         } as any;
       },
@@ -8851,4 +9382,77 @@ async function loadDevelopmentCertificate(
   mkdirSync(certDir, { recursive: true });
   writeFileSync(certPath, certificate, { mode: 0o600 });
   return certificate;
+}
+
+const ASSET_TYPES: Record<string, string> = {
+  '.gltf': 'model/gltf+json',
+  '.glb': 'model/gltf-binary',
+  '.bin': 'application/octet-stream',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ktx2': 'image/ktx2',
+  '.hdr': 'image/vnd.radiance',
+  '.exr': 'image/x-exr',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.wasm': 'application/wasm',
+  '.js': 'text/javascript',
+};
+
+/** Serves `/@fs/<D:>/...` requests inside `directory` (Windows, asset directory on another drive). */
+function crossDriveAssetMiddleware(directory: string) {
+  const root = directory.replace(/\\/g, '/').toLowerCase();
+  return (
+    req: { url?: string; method?: string },
+    res: {
+      statusCode: number;
+      setHeader(name: string, value: string | number): void;
+      end(): void;
+    } & NodeJS.WritableStream,
+    next: () => void,
+  ) => {
+    const url = req.url ?? '';
+    if (
+      !url.startsWith('/@fs/') ||
+      (req.method !== 'GET' && req.method !== 'HEAD')
+    ) {
+      return next();
+    }
+    let file: string;
+    try {
+      file = decodeURIComponent(url.slice('/@fs/'.length).split('?')[0]!);
+    } catch {
+      return next();
+    }
+    const normalized = path.resolve(file).replace(/\\/g, '/');
+    if (!normalized.toLowerCase().startsWith(`${root}/`)) {
+      return next();
+    }
+    let stat: ReturnType<typeof statSync>;
+    try {
+      stat = statSync(normalized);
+    } catch {
+      return next();
+    }
+    if (!stat.isFile()) {
+      return next();
+    }
+    res.statusCode = 200;
+    res.setHeader(
+      'Content-Type',
+      ASSET_TYPES[path.extname(normalized).toLowerCase()] ??
+        'application/octet-stream',
+    );
+    res.setHeader('Content-Length', stat.size);
+    res.setHeader('Cache-Control', 'no-cache');
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    createReadStream(normalized).pipe(res);
+  };
 }
