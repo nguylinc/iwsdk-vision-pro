@@ -81,6 +81,7 @@ import type {
   UIKitMLKit,
 } from '../ui/index.js';
 import { Visibility, VisibilitySystem } from '../visibility/index.js';
+import { centerXRCamera } from './center-xr-camera.js';
 import { needsEnterXRButton, showEnterXRButton } from './enter-xr-button.js';
 import {
   FEATURE_LOADERS,
@@ -528,6 +529,7 @@ function setupRendering(sceneContainer: HTMLElement, config: any) {
   renderer.setSize(width, height);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.xr.enabled = config.xr.enabled;
+  centerXRCamera(renderer.xr);
   sceneContainer.appendChild(renderer.domElement);
 
   // Scene Setup

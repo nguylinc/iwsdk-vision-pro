@@ -41,7 +41,7 @@ A panel that should be in front of the seat (`examples/locomotion/src/lap-panel.
   and camera to the window, so a World in a page (Isokai's 3D view, under its header) overflowed it. A
   ResizeObserver keeps it the container's size; while the container has none, the window's.
 - **Isokai builds it from source** (its `iwsdk-vision-pro` submodule, Vite aliases to `packages/*/src`, on Isokai's
-  own three.js r187 rather than super-three: core calls none of super-three's own APIs, and r187 ignores
+  own three.js r187 rather than perf3, upstream's r187 fork: core needs none of perf3's additions, and r187 ignores
   `multiviewStereo`, so there it draws each eye in turn. Whether visionOS Safari offers `OCULUS_multiview` at all
   is unchecked). So the files the packages' prebuilds generate (each `src/version.ts`, xr-input's
   `generated-profiles.ts`) are committed. One World per page at a time: elics keeps component data on the

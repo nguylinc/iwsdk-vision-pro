@@ -11,6 +11,7 @@ import { Types } from '../ecs/component.js';
 import { Entity } from '../ecs/entity.js';
 import { createSystem } from '../ecs/system.js';
 import { LevelTag } from '../level/index.js';
+import { devToolsEnabled } from '../runtime/build-flags.js';
 import {
   Object3D,
   Object3DEventMap,
@@ -22,8 +23,13 @@ import {
   cancelGrabHandle,
   clampUniformScale,
   findHolderHand,
+  keepGrabOn,
 } from './grab-helpers.js';
-import { warnIfNoRaycastableMesh } from './grab-warnings.js';
+import {
+  warnIfNoRaycastableMesh,
+  warnIfSeveralGrabbables,
+  type GrabComponentName,
+} from './grab-warnings.js';
 import { Grabbed } from './grabbed.js';
 import {
   DistanceGrabHandle,
@@ -33,6 +39,9 @@ import {
 } from './handles.js';
 import { OneHandGrabbable } from './one-hand-grabbable.js';
 import { TwoHandsGrabbable } from './two-hands-grabbable.js';
+
+/** Seconds a new grabbable has to get its mesh before a missing one is reported. */
+const MESH_CHECK_DELAY = 2;
 
 /**
  * Manages interactive object grabbing and manipulation for VR/AR experiences.
@@ -101,6 +110,11 @@ export class GrabSystem extends createSystem(
   private handleSources = new Map<number, GrabbableComponent>();
   /** Unbinds each entity's Handle from its object, by entity index. */
   private handleUnbinds = new Map<number, () => void>();
+  /** New grabbables that were not checked for mistakes yet. */
+  private meshChecks = new Map<
+    Entity,
+    { component: GrabComponentName; wait: number }
+  >();
 
   init() {
     // Ensure Handle component is registered in the world before queries rely on it
@@ -168,6 +182,26 @@ export class GrabSystem extends createSystem(
   }
 
   update(delta: number, time: number): void {
+    for (const [entity, check] of this.meshChecks) {
+      check.wait -= delta;
+      if (check.wait <= 0) {
+        this.meshChecks.delete(entity);
+        if (entity.active && entity.hasComponent(Handle)) {
+          warnIfNoRaycastableMesh(entity, check.component);
+          const source = this.handleSources.get(entity.index);
+          if (source) {
+            warnIfSeveralGrabbables(
+              entity,
+              grabbableName(source),
+              GRABBABLES.filter((c) => entity.hasComponent(c)).map(
+                grabbableName,
+              ),
+            );
+          }
+        }
+      }
+    }
+
     // Removing the grabbable that created a held entity's Handle removes the
     // Handle and cancels the grab, which takes the entity out of the handles
     // loop below. Remove its Grabbed here, as that loop does on a release, so
@@ -209,6 +243,9 @@ export class GrabSystem extends createSystem(
         | HandleStore<unknown>
         | undefined;
       if (h) {
+        if (h.inputState.size > 0) {
+          keepGrabOn(entity.object3D!, h);
+        }
         h.update(delta);
         // Manage Grabbed tag based on active grab state
         if (h.inputState.size > 0) {
@@ -287,7 +324,15 @@ export class GrabSystem extends createSystem(
     );
   }
 
+  /** A system may add the mesh after the entity, or once a model has loaded. */
+  private checkMeshSoon(entity: Entity, component: GrabComponentName) {
+    if (devToolsEnabled()) {
+      this.meshChecks.set(entity, { component, wait: MESH_CHECK_DELAY });
+    }
+  }
+
   private initializeOneHandHandle(entity: Entity) {
+    this.checkMeshSoon(entity, 'OneHandGrabbable');
     if (entity.hasComponent(Handle)) {
       return;
     }
@@ -295,7 +340,6 @@ export class GrabSystem extends createSystem(
     if (!(object instanceof Object3D)) {
       return;
     }
-    warnIfNoRaycastableMesh(entity, 'OneHandGrabbable');
     const obj = object as Object3D<PointerEventsMap & Object3DEventMap>;
     const rotateMax = entity.getVectorView(OneHandGrabbable, 'rotateMax');
     const rotateMin = entity.getVectorView(OneHandGrabbable, 'rotateMin');
@@ -355,6 +399,7 @@ export class GrabSystem extends createSystem(
   }
 
   private initializeTwoHandsHandle(entity: Entity) {
+    this.checkMeshSoon(entity, 'TwoHandsGrabbable');
     if (entity.hasComponent(Handle)) {
       return;
     }
@@ -362,7 +407,6 @@ export class GrabSystem extends createSystem(
     if (!(object instanceof Object3D)) {
       return;
     }
-    warnIfNoRaycastableMesh(entity, 'TwoHandsGrabbable');
     const obj = object as Object3D<PointerEventsMap & Object3DEventMap>;
     const rotateMax = entity.getVectorView(TwoHandsGrabbable, 'rotateMax');
     const rotateMin = entity.getVectorView(TwoHandsGrabbable, 'rotateMin');
@@ -417,6 +461,7 @@ export class GrabSystem extends createSystem(
   }
 
   private initializeDistanceHandle(entity: Entity) {
+    this.checkMeshSoon(entity, 'DistanceGrabbable');
     if (entity.hasComponent(Handle)) {
       return;
     }
@@ -424,7 +469,6 @@ export class GrabSystem extends createSystem(
     if (!(object instanceof Object3D)) {
       return;
     }
-    warnIfNoRaycastableMesh(entity, 'DistanceGrabbable');
     const obj = object as Object3D<PointerEventsMap & Object3DEventMap>;
     const rootEntity = entity.hasComponent(LevelTag)
       ? this.world.activeLevel.value
@@ -527,6 +571,15 @@ export class GrabSystem extends createSystem(
     }
   }
 }
+
+const GRABBABLES = [
+  OneHandGrabbable,
+  TwoHandsGrabbable,
+  DistanceGrabbable,
+] as const;
+
+const grabbableName = (component: GrabbableComponent) =>
+  component.id as GrabComponentName;
 
 type GrabbableComponent =
   | typeof OneHandGrabbable
