@@ -469,11 +469,11 @@ importers:
         version: 8.21.1
     devDependencies:
       '@iwer/devui':
-        specifier: ^2.9.2
-        version: 2.9.2(css-to-react-native@3.2.0)(iwer@vision-xr-emulator+packages+iwer)(use-sync-external-store@1.6.0(react@19.2.8))
+        specifier: ^2.11.0
+        version: 2.11.0(css-to-react-native@3.2.0)(iwer@vision-xr-emulator+packages+iwer)(use-sync-external-store@1.6.0(react@19.2.8))
       '@iwer/sem':
-        specifier: ^2.9.2
-        version: 2.9.2(iwer@vision-xr-emulator+packages+iwer)(typescript@5.9.3)(vite@7.3.6(@types/node@20.19.25)(terser@5.44.1)(yaml@2.8.3))
+        specifier: ^2.11.0
+        version: 2.11.0(iwer@vision-xr-emulator+packages+iwer)(typescript@5.9.3)(vite@7.3.6(@types/node@20.19.25)(terser@5.44.1)(yaml@2.8.3))
       '@iwsdk/cli':
         specifier: workspace:*
         version: link:../cli
@@ -1034,13 +1034,13 @@ packages:
     resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
     engines: {node: '>=12'}
 
-  '@iwer/devui@2.9.2':
-    resolution: {integrity: sha512-1/Bcs6eECItoRr0BN7/XMfR/uhbxYPTlexuhaoaj6mXQCtHB01j0kNRG93KGJARtBB2j5QvaGPC4fdOuv3gEbA==}
+  '@iwer/devui@2.11.0':
+    resolution: {integrity: sha512-BEiNPPLTSBDsS1v6DSw1gjwHGKE6TgV2sGavFzsF4/Mx672fdmPcNvAheGDQBRG3jToyl3bAXZMZvtYPcqs+Bw==}
     peerDependencies:
       iwer: ^2.7.0
 
-  '@iwer/sem@2.9.2':
-    resolution: {integrity: sha512-+wUUzwbsoYKmxqRCGz0NEYuYqVFqAfBCsBOJ78jgSvC7Y75GrU0GifWOL+04aScJj2m94e+p6Altl//S/+uPEg==}
+  '@iwer/sem@2.11.0':
+    resolution: {integrity: sha512-GESVfimM9wdptRjWfY3BGtzqfCAjOZKwqfR4hwb7AMxXtzv7q/QJtDfFK4HXyzC+DPlIl6myiu0bfux0kHm3yQ==}
     peerDependencies:
       iwer: ^2.3.0
 
@@ -4659,7 +4659,7 @@ snapshots:
       wrap-ansi: 8.1.0
       wrap-ansi-cjs: wrap-ansi@7.0.0
 
-  '@iwer/devui@2.9.2(css-to-react-native@3.2.0)(iwer@vision-xr-emulator+packages+iwer)(use-sync-external-store@1.6.0(react@19.2.8))':
+  '@iwer/devui@2.11.0(css-to-react-native@3.2.0)(iwer@vision-xr-emulator+packages+iwer)(use-sync-external-store@1.6.0(react@19.2.8))':
     dependencies:
       '@pmndrs/handle': 6.6.30(react@19.2.8)
       '@pmndrs/pointer-events': 6.6.30
@@ -4677,7 +4677,7 @@ snapshots:
       - react-native
       - use-sync-external-store
 
-  '@iwer/sem@2.9.2(iwer@vision-xr-emulator+packages+iwer)(typescript@5.9.3)(vite@7.3.6(@types/node@20.19.25)(terser@5.44.1)(yaml@2.8.3))':
+  '@iwer/sem@2.11.0(iwer@vision-xr-emulator+packages+iwer)(typescript@5.9.3)(vite@7.3.6(@types/node@20.19.25)(terser@5.44.1)(yaml@2.8.3))':
     dependencies:
       '@bufbuild/protobuf': 2.13.0
       '@drawcall/glts': 0.15.0(perf3@0.187.4)(typescript@5.9.3)(vite@7.3.6(@types/node@20.19.25)(terser@5.44.1)(yaml@2.8.3))

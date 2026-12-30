@@ -76,7 +76,9 @@ A panel that should be in front of the seat (`examples/locomotion/src/lap-panel.
   our fork, [nguylinc/vision-xr-emulator][emulator], as the `vision-xr-emulator` submodule (`pnpm.overrides` in
   `package.json`). It has no controllers, so IWER's DevUI is left out; drive it from the page through
   `window.IWER_DEVICE` (`grantOfferedSession()` to enter, `transientPointer.begin(origin, quaternion)` and
-  `.end()` to pinch, `hands.right.position.set(...)` to move a hand).
+  `.end()` to pinch, `hands.right.position.set(...)` to move a hand). When upstream raises `iwer` in
+  `packages/vite-plugin-dev/package.json`, move the submodule to a commit with that version in the same merge: the
+  override hides the mismatch from the install.
 - `IWSDK_DEV_HTTPS=false` serves an example's dev server over plain HTTP, for a tunnel that terminates TLS.
 - `packages/core/agent-guidance/claude/CLAUDE.md`: missing from upstream's repo, which the CLI's build needs; copied
   from the published `@iwsdk/cli` 1.2.0.
